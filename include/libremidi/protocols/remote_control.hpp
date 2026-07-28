@@ -16,6 +16,8 @@
 
 NAMESPACE_LIBREMIDI
 {
+
+
 /**
  * A clean-room reverse-engineered remote control protocol compatible with many hardware devices.
  * Thanks https://github.com/NicoG60/TouchMCU !
@@ -31,6 +33,7 @@ struct remote_control_protocol
 
   enum class device_type : uint8_t
   {
+    no_type = 0,
     mackie_hui = 0x05,
     logic_control = 0x10,
     logic_control_xt = 0x11,
@@ -70,7 +73,7 @@ struct remote_control_protocol
 
     faders_to_minimum = 0x61,
     all_leds_off = 0x62,
-    reset = 0x63,
+    reset = 0x63
   };
 
   enum class command_from_device : uint8_t
@@ -548,7 +551,6 @@ struct remote_control_protocol
   }
 
 
-
   auto firmware_version_request()
   {
     return make_command(command_to_device::firmware_version_request, arr<1>{0});
@@ -704,6 +706,8 @@ struct remote_control_protocol
 
 };
 
+
+
 struct rcp_configuration
 {
   remote_control_protocol::device_type device_type = remote_control_protocol::device_type::mackie_control;
@@ -727,6 +731,7 @@ struct rcp_configuration
 struct remote_control_processor : libremidi::error_handler
 {
   using rcp = libremidi::remote_control_protocol;
+
   rcp_configuration configuration;
   rcp impl;
 
@@ -762,6 +767,11 @@ struct remote_control_processor : libremidi::error_handler
           = [this](auto&&...) { libremidi_handle_error(configuration, "Unhandled on_fader"); };
   }
 
+
+  virtual void start() = 0;
+
+  virtual void on_rcp_command(remote_control_protocol::device_type device_type, std::span<const uint8_t> cmd)  = 0;
+
   /**
    *
    * @return if version never received version it will be all zeros (also if received all zeros as version..)
@@ -771,19 +781,6 @@ struct remote_control_processor : libremidi::error_handler
   std::span<const uint8_t, 5> & get_version()
   {
     return version;
-  }
-
-  void firmware_version_request()
-  {
-    configuration.midi_out(impl.firmware_version_request());
-  }
-
-  void start()
-  {
-    current_state = waiting_for_query;
-
-    configuration.midi_out(impl.device_query());
-    configuration.midi_out(impl.firmware_version_request());
   }
 
   void on_midi(const libremidi::message& message)
@@ -838,6 +835,62 @@ struct remote_control_processor : libremidi::error_handler
       default:
         break;
     }
+  }
+
+  void command(remote_control_protocol::mixer_command c, bool press)
+  {
+    using ce = libremidi::channel_events;
+    configuration.midi_out(ce::note_on(1, to_underlying(c), press ? 127 : 0));
+    configuration.midi_out(ce::note_off(1, to_underlying(c), press ? 127 : 0));
+  }
+
+  void control(remote_control_protocol::mixer_control c, int value)
+  {
+    using ce = libremidi::channel_events;
+    configuration.midi_out(ce::control_change(1, to_underlying(c), value));
+  }
+
+  inline void vpot(uint8_t index, bool state, remote_control_protocol::led_ring_mode mode, uint8_t value)
+  {
+    control(
+      (remote_control_protocol::mixer_control)(libremidi::to_underlying(remote_control_protocol::mixer_control::vpot_led_0) + index),
+      (state ? remote_control_protocol::vpot_mask_state : 0) | remote_control_protocol::vpot_mode_bits[(uint8_t)mode] | value
+    );
+  }
+
+  /**
+   * Move fader to position/level.
+   *
+   * @param i       index of fader (0-8 for channel 1-9)
+   * @param value   position/level of fader
+   */
+  void fader(uint8_t i, uint16_t value)
+  {
+    using ce = libremidi::channel_events;
+    configuration.midi_out(ce::pitch_bend(i + 1, value));
+  }
+};
+
+struct remote_control_client_processor : remote_control_processor
+{
+  // State machine
+  enum
+  {
+    waiting_for_query,
+    got_query,
+    connected,
+    errored
+  } current_state {waiting_for_query};
+
+  explicit remote_control_client_processor(rcp_configuration conf)
+      : remote_control_processor(conf) {}
+
+  void start()
+  {
+    current_state = waiting_for_query;
+
+    configuration.midi_out(impl.device_query());
+    configuration.midi_out(impl.firmware_version_request());
   }
 
   void on_rcp_command(remote_control_protocol::device_type device_type, std::span<const uint8_t> cmd)
@@ -895,96 +948,16 @@ struct remote_control_processor : libremidi::error_handler
     }
   }
 
-  void update_timecode(int h, int m, int s, int f)
-  {
-    for (auto&& m : rcp::timecode(h, m, s, f))
-      configuration.midi_out(std::move(m));
-  }
 
-  void update_lcd(std::string_view v)
-  {
-    auto res = impl.update_lcd(v);
-    if (!res.empty())
-      configuration.midi_out(std::move(res));
-  }
-
-  void update_lcd(std::string_view v, int pos)
-  {
-    auto res = impl.update_lcd(v, pos);
-    if (!res.empty())
-      configuration.midi_out(std::move(res));
-  }
-
-  void update_lcd_ch_line(std::string_view v, uint ch, uint line)
-  {
-    // 8 channels, 2 lines
-    // Show error msg?
-    if (7 < ch || remote_control_protocol::lcd_channel_line_n < line)
-      return;
-
-    // Prefill segment with spaces
-    char buf[8] = {0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0};
-
-    int len = int(std::ssize(v));
-    if (len > remote_control_protocol::lcd_channel_line_len)
-      len = remote_control_protocol::lcd_channel_line_len;
-
-    std::memcpy(buf, v.data(), len);
-
-    auto res = impl.update_lcd(buf, remote_control_protocol::lcd_channel_offset[ch][line]);
-
-    if (!res.empty())
-      configuration.midi_out(std::move(res));
-  }
-
-  void command(remote_control_protocol::mixer_command c, bool press)
-  {
-    using ce = libremidi::channel_events;
-    configuration.midi_out(ce::note_on(1, to_underlying(c), press ? 127 : 0));
-    configuration.midi_out(ce::note_off(1, to_underlying(c), press ? 127 : 0));
-  }
-
-  void control(remote_control_protocol::mixer_control c, int value)
-  {
-    using ce = libremidi::channel_events;
-    configuration.midi_out(ce::control_change(1, to_underlying(c), value));
-  }
-
-  inline void vpot(uint8_t index, bool state, remote_control_protocol::led_ring_mode mode, uint8_t value)
-  {
-    control(
-      (remote_control_protocol::mixer_control)(libremidi::to_underlying(remote_control_protocol::mixer_control::vpot_led_0) + index),
-      (state ? remote_control_protocol::vpot_mask_state : 0) | remote_control_protocol::vpot_mode_bits[(uint8_t)mode] | value
-    );
-  }
-
-  /**
-   * Move fader to position/level.
-   *
-   * @param i       index of fader (0-8 for channel 1-9)
-   * @param value   position/level of fader
-   */
-  void fader(uint8_t i, uint16_t value)
-  {
-    using ce = libremidi::channel_events;
-    configuration.midi_out(ce::pitch_bend(i + 1, value));
-  }
-
-  void channel_meter(uint8_t i, uint8_t value)
-  {
-    using ce = libremidi::channel_events;
-    configuration.midi_out(ce::aftertouch(1, ((i<<4) & rcp::channel_meter_mask_index) | (value & rcp::channel_meter_mask_value)));
-  }
-
-  /**
-   * Send a device query
-   */
   void device_query()
   {
     configuration.midi_out(impl.device_query());
   }
 
-
+  void firmware_version_request()
+  {
+    configuration.midi_out(impl.firmware_version_request());
+  }
 
   void reset()
   {
@@ -1036,14 +1009,55 @@ struct remote_control_processor : libremidi::error_handler
     configuration.midi_out(impl.faders_touch_sensitivity(fader_id, sens));
   }
 
-
-  // State machine
-  enum
+  void channel_meter(uint8_t i, uint8_t value)
   {
-    waiting_for_query,
-    got_query,
-    connected,
-    errored
-  } current_state{waiting_for_query};
+    using ce = libremidi::channel_events;
+    configuration.midi_out(ce::aftertouch(1, ((i<<4) & rcp::channel_meter_mask_index) | (value & rcp::channel_meter_mask_value)));
+  }
+
+  void update_timecode(int h, int m, int s, int f)
+  {
+    for (auto&& m : rcp::timecode(h, m, s, f))
+      configuration.midi_out(std::move(m));
+  }
+
+  void update_lcd(std::string_view v)
+  {
+    auto res = impl.update_lcd(v);
+    if (!res.empty())
+      configuration.midi_out(std::move(res));
+  }
+
+  void update_lcd(std::string_view v, int pos)
+  {
+    auto res = impl.update_lcd(v, pos);
+    if (!res.empty())
+      configuration.midi_out(std::move(res));
+  }
+
+  void update_lcd_ch_line(std::string_view v, uint ch, uint line)
+  {
+    // 8 channels, 2 lines
+    // Show error msg?
+    if (7 < ch || remote_control_protocol::lcd_channel_line_n < line)
+      return;
+
+    // Prefill segment with spaces
+    char buf[8] = {0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0};
+
+    int len = int(std::ssize(v));
+    if (len > remote_control_protocol::lcd_channel_line_len)
+      len = remote_control_protocol::lcd_channel_line_len;
+
+    std::memcpy(buf, v.data(), len);
+
+    auto res = impl.update_lcd(buf, remote_control_protocol::lcd_channel_offset[ch][line]);
+
+    if (!res.empty())
+      configuration.midi_out(std::move(res));
+  }
+
 };
+
+
 }
