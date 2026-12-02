@@ -2,6 +2,7 @@
 
 #include <libremidi/detail/conversion.hpp>
 #include <libremidi/libremidi.hpp>
+#include <libremidi/ump_events.hpp>
 
 #include <span>
 #include <iomanip>
@@ -647,3 +648,57 @@ TEST_CASE("A UMP reader of a MIDI 1 backend gets every SysEx7 packet", "[midi_co
   CHECK(received[1].data[2] == 0);
 }
 #endif
+
+namespace
+{
+// A MIDI 2 channel voice packet, word order as libremidi stores it
+libremidi::ump midi2_note(bool on, uint8_t channel, uint8_t note, uint16_t velocity)
+{
+  const int64_t msg = on ? cmidi2_ump_midi2_note_on(0, channel, note, 0, velocity, 0)
+                         : cmidi2_ump_midi2_note_off(0, channel, note, 0, velocity, 0);
+  libremidi::ump u;
+  cmidi2_reverse(msg, u.data);
+  return u;
+}
+
+std::vector<uint8_t> to_midi1(const libremidi::ump& u)
+{
+  libremidi::midi2_to_midi1 m1;
+  std::vector<uint8_t> res;
+  auto err = m1.convert(u.data, 2, 0, [&](uint8_t* midi, std::size_t sz, int64_t) {
+    res.assign(midi, midi + sz);
+    return stdx::error{};
+  });
+  REQUIRE(err == stdx::error{});
+  return res;
+}
+}
+
+// MIDI 2 velocity 0 is a note on, and MIDI 1 velocity 0 is a note off: the
+// translation to MIDI 1 maps every note on to a velocity of at least 1
+// (M2-104-UM, MIDI 2.0 to MIDI 1.0 translation of Note On).
+TEST_CASE("A MIDI 2 note on stays a note on in MIDI 1 at any velocity", "[midi_conversion][velocity]")
+{
+  const std::pair<uint16_t, uint8_t> cases[]{
+      {0x0000, 1}, {0x0001, 1}, {0x01FF, 1}, {0x0200, 1},
+      {0x0400, 2}, {0x8000, 64}, {0xFFFF, 127}};
+  for(auto [v2, v1] : cases)
+  {
+    CAPTURE(v2);
+    const auto u = midi2_note(true, 2, 60, v2);
+    CHECK(to_midi1(u) == std::vector<uint8_t>{0x92, 60, v1});
+    CHECK(libremidi::as_midi1::note_on(u).velocity == v1);
+  }
+}
+
+TEST_CASE("A MIDI 2 note off keeps its scaled velocity in MIDI 1", "[midi_conversion][velocity]")
+{
+  const std::pair<uint16_t, uint8_t> cases[]{{0x0000, 0}, {0x01FF, 0}, {0x8000, 64}, {0xFFFF, 127}};
+  for(auto [v2, v1] : cases)
+  {
+    CAPTURE(v2);
+    const auto u = midi2_note(false, 2, 60, v2);
+    CHECK(to_midi1(u) == std::vector<uint8_t>{0x82, 60, v1});
+    CHECK(libremidi::as_midi1::note_off(u).velocity == v1);
+  }
+}

@@ -3123,6 +3123,9 @@ LIBREMIDI_STATIC size_t cmidi2_convert_single_ump_to_timed_midi1(
             return 0;
           dst[1] = cmidi2_ump_get_midi2_note_note(ump);
           dst[2] = cmidi2_ump_get_midi2_note_velocity(ump) / 0x200;
+          // MIDI 1 reads velocity 0 as a note off: a MIDI 2 note on keeps at least 1
+          if (statusCode == CMIDI2_STATUS_NOTE_ON && dst[2] == 0)
+            dst[2] = 1;
           break;
         case CMIDI2_STATUS_PAF:
           CMIDI2_INTERNAL_ADD_DELTA_TIME

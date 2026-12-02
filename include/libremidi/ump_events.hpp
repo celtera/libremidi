@@ -208,7 +208,8 @@ inline auto note_on(const libremidi::ump& mess)
   auto& ump = mess.data;
   res.channel = mess.get_channel_0_15();
   res.note = cmidi2_ump_get_midi2_note_note(ump);
-  res.velocity = cmidi2_ump_get_midi2_note_velocity(ump) / 0x200;
+  // MIDI 1 reads velocity 0 as a note off: a MIDI 2 note on keeps at least 1
+  res.velocity = std::max(1, cmidi2_ump_get_midi2_note_velocity(ump) / 0x200);
   return res;
 }
 
