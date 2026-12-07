@@ -136,7 +136,7 @@ struct LIBREMIDI_EXPORT port_information
   // JACK: unavailable
   // PipeWire: unavailable
   // WinMIDI: available
-  // WinMM: unavailable
+  // WinMM: always hardware, a driver's port
   // WinUWP: unavailable
   port_type type = port_type::unknown;
 

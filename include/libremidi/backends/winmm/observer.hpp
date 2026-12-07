@@ -113,7 +113,8 @@ protected:
          .manufacturer = "",
          .device_name = "",
          .port_name = rawName,
-         .display_name = portName}};
+         .display_name = portName,
+         .type = transport_type::hardware}};
   }
 
   output_port to_out_port_info(std::size_t index) const noexcept
@@ -134,7 +135,8 @@ protected:
          .manufacturer = "",
          .device_name = "",
          .port_name = rawName,
-         .display_name = portName}};
+         .display_name = portName,
+         .type = transport_type::hardware}};
   }
 
   template <bool Input>
@@ -143,21 +145,22 @@ protected:
   {
     std::vector<std::conditional_t<Input, input_port, output_port>> portList;
 
+    const auto add = [&](auto&& port) {
+      if (this->configuration.accepts(port.type))
+        portList.push_back(std::move(port));
+    };
+
     if constexpr (Input)
     {
       std::size_t nDevices = midiInGetNumDevs();
       for (std::size_t i = 0; i < nDevices; ++i)
-      {
-        portList.push_back(to_in_port_info(i));
-      }
+        add(to_in_port_info(i));
     }
     else
     {
       std::size_t nDevices = midiOutGetNumDevs();
       for (std::size_t i = 0; i < nDevices; ++i)
-      {
-        portList.push_back(to_out_port_info(i));
-      }
+        add(to_out_port_info(i));
     }
     return portList;
   }
