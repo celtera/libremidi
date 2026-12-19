@@ -63,15 +63,26 @@ private:
   #include <windows.h>
 
   #include <cassert>
+  #include <cstring>
+  #include <string>
 
 NAMESPACE_LIBREMIDI
 {
 class dylib_loader
 {
 public:
+  //! @param so a library name or path, in UTF-8: LoadLibraryA would read it in the
+  //! ANSI code page, which cannot spell most non-ASCII characters
   explicit dylib_loader(const char* const so)
   {
-    impl = (void*)LoadLibraryA(so);
+    std::wstring w;
+    if (const int len = (int)std::strlen(so); len > 0)
+    {
+      const int n = MultiByteToWideChar(CP_UTF8, 0, so, len, nullptr, 0);
+      w.resize(n);
+      MultiByteToWideChar(CP_UTF8, 0, so, len, w.data(), n);
+    }
+    impl = (void*)LoadLibraryW(w.c_str());
   }
 
   dylib_loader(const dylib_loader&) noexcept = delete;
