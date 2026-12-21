@@ -4,7 +4,9 @@
 #include <libremidi/error_handler.hpp>
 #include <libremidi/message.hpp>
 
+#include <algorithm>
 #include <cmath>
+#include <cstring>
 
 #include <array>
 #include <cinttypes>
@@ -747,7 +749,7 @@ struct remote_control_processor : libremidi::error_handler
   rcp_configuration configuration;
   rcp impl;
 
-  std::span<const uint8_t,5> version = std::array<const uint8_t,5>{0,0,0,0,0};
+  std::array<uint8_t, 5> version{};
 
   explicit remote_control_processor(rcp_configuration conf)
       : configuration{std::move(conf)}
@@ -755,7 +757,7 @@ struct remote_control_processor : libremidi::error_handler
     assert(configuration.midi_out);
 
     // no sanity checking of device type
-    impl.type = conf.device_type;
+    impl.type = configuration.device_type;
 
     if (!configuration.on_error)
       configuration.on_error = [](std::string_view s, auto&&...) {
@@ -780,6 +782,7 @@ struct remote_control_processor : libremidi::error_handler
   }
 
 
+  virtual ~remote_control_processor() = default;
   virtual void start() = 0;
 
   virtual void on_rcp_command(remote_control_protocol::device_type device_type, std::span<const uint8_t> cmd)  = 0;
@@ -790,13 +793,15 @@ struct remote_control_processor : libremidi::error_handler
    * @see firmware_version_request()
    * @see rcp_configuration::on_version()
    */
-  std::span<const uint8_t, 5> & get_version()
+  std::span<const uint8_t, 5> get_version() const noexcept
   {
     return version;
   }
 
   void on_midi(const libremidi::message& message)
   {
+    if (message.size() < 3)
+      return;
     switch (message.get_message_type())
     {
       case libremidi::message_type::NOTE_ON:
@@ -826,7 +831,8 @@ struct remote_control_processor : libremidi::error_handler
           N -= 2;
 
           // Mackie manufacturer ID check
-          if (bytes[0] == remote_control_protocol::mackie_manufacturer_id[0] &&
+          if (message.bytes.back() == 0xF7 && rcp::device_type_is_valid(bytes[3]) &&
+              bytes[0] == remote_control_protocol::mackie_manufacturer_id[0] &&
               bytes[1] == remote_control_protocol::mackie_manufacturer_id[1] &&
               bytes[2] == remote_control_protocol::mackie_manufacturer_id[2])
           {
@@ -927,7 +933,8 @@ struct remote_control_client_processor : remote_control_processor
           std::copy_n(cmd.data(), 7, serial.begin());
           std::copy_n(cmd.data() + 7, 4, challenge.begin());
 
-          configuration.midi_out(impl.host_connection_reply(serial, challenge));
+          // Reply to the surface that answered, not the current LCD target.
+          configuration.midi_out(rcp{device_type}.host_connection_reply(serial, challenge));
         }
         else
           libremidi_handle_error(configuration, "host_connection_query: invalid size");
@@ -943,10 +950,12 @@ struct remote_control_client_processor : remote_control_processor
         break;
       case rcp::command_from_device::version_reply: {
 
-        if (cmd.size() != 5)
-          std::cerr << "malformed version reply, should be 5" << std::endl;
-
-        version = std::span<const uint8_t, 5>(cmd);
+        if (cmd.size() != version.size())
+        {
+          libremidi_handle_error(configuration, "version_reply: invalid size");
+          break;
+        }
+        std::copy(cmd.begin(), cmd.end(), version.begin());
 
         // if on_version callback exists, call it
         if (configuration.on_version)
@@ -1047,11 +1056,11 @@ struct remote_control_client_processor : remote_control_processor
       configuration.midi_out(std::move(res));
   }
 
-  void update_lcd_ch_line(std::string_view v, uint ch, uint line)
+  void update_lcd_ch_line(std::string_view v, unsigned ch, unsigned line)
   {
     // 8 channels, 2 lines
     // Show error msg?
-    if (7 < ch || remote_control_protocol::lcd_channel_line_n < line)
+    if (7 < ch || line >= remote_control_protocol::lcd_channel_line_n)
       return;
 
     // Prefill segment with spaces
