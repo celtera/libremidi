@@ -94,6 +94,14 @@ if(LIBREMIDI_HAS_COREMIDI)
   add_test(NAME coremidi_observer_test COMMAND coremidi_observer_test)
 endif()
 
+# Skips when no JACK server is reachable.
+if(LIBREMIDI_HAS_JACK)
+  add_executable(jack_port_close_test tests/integration/jack_port_close.cpp)
+  target_link_libraries(jack_port_close_test PRIVATE libremidi Catch2::Catch2WithMain)
+  add_test(NAME jack_port_close_test COMMAND jack_port_close_test)
+  set_tests_properties(jack_port_close_test PROPERTIES SKIP_RETURN_CODE 4)
+endif()
+
 # PipeWire shared-context regression tests. Standalone programs (no Catch2):
 # each skips with exit 0 when no daemon is reachable and arms a watchdog so a
 # lock-corruption regression fails instead of hanging.

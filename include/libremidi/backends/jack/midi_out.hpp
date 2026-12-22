@@ -80,9 +80,14 @@ public:
 
   ~midi_out_jack_queued() override
   {
-    midi_out_jack::close_port();
+    midi_out_jack_queued::close_port();
 
     disconnect(*this);
+  }
+
+  stdx::error close_port() override
+  {
+    return do_close_port([this] { return !m_queue.empty(); });
   }
 
   stdx::error send_message(const unsigned char* message, std::size_t size) override
@@ -90,9 +95,9 @@ public:
     return m_queue.write(message, size);
   }
 
-  int process(jack_nframes_t nframes)
+  int process(jack_port_t* port, jack_nframes_t nframes)
   {
-    void* buff = jack.port.get_buffer(this->port, nframes);
+    void* buff = jack.port.get_buffer(port, nframes);
     jack.midi.clear_buffer(buff);
 
     this->m_queue.read(buff);
@@ -129,9 +134,9 @@ public:
     disconnect(*this);
   }
 
-  int process(jack_nframes_t nframes)
+  int process(jack_port_t* port, jack_nframes_t nframes)
   {
-    void* buff = jack.port.get_buffer(this->port, nframes);
+    void* buff = jack.port.get_buffer(port, nframes);
     jack.midi.clear_buffer(buff);
     return 0;
   }
