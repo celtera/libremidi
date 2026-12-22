@@ -125,16 +125,11 @@ class virtual_port
     MidiSession session;
     MidiEndpointConnection endpoint{nullptr};
     event_token received{};
-    PTP_WORK retire;
+    deferred_deletion<connection> retire{this};
 
     explicit connection(const MidiSession& s)
         : session{s}
-        , retire{CreateThreadpoolWork([](PTP_CALLBACK_INSTANCE, void* p, PTP_WORK) {
-            delete static_cast<connection*>(p);
-          }, this, nullptr)}
     {
-      if (!retire)
-        throw_last_error();
     }
 
     ~connection()
@@ -146,7 +141,6 @@ class virtual_port
         // Disconnect calls Cleanup on the attached plugin and releases it.
         session.DisconnectEndpointConnection(endpoint.ConnectionId());
       }
-      CloseThreadpoolWork(retire);
     }
   };
 
@@ -156,7 +150,7 @@ class virtual_port
     {
       // Disconnect can join the calling SDK receive thread.
       if (receive_scope::inside)
-        SubmitThreadpoolWork(c->retire);
+        c->retire.submit();
       else
         delete c;
     }
@@ -164,13 +158,20 @@ class virtual_port
   using owner = std::unique_ptr<connection, release>;
   owner active;
 
+  // Failures that another session may not have.
+  struct refused
+  {
+    std::errc error;
+  };
+
 public:
   explicit operator bool() const noexcept { return bool(active); }
   const MidiEndpointConnection& endpoint() const noexcept { return active->endpoint; }
   void close() noexcept { active.reset(); }
 
+  // client_name: of the session, and the manufacturer that the device announces.
   stdx::error open(
-      const MidiSession& session, std::string_view manufacturer, std::string_view name,
+      session_handle& sessions, const std::string& client_name, std::string_view name,
       std::string_view endpoint_id, MidiFunctionBlockDirection direction,
       const TypedEventHandler<
           IMidiMessageReceivedEventSource, winrt::Windows::Devices::Midi2::MidiMessageReceivedEventArgs>&
@@ -180,19 +181,39 @@ public:
       return std::errc::invalid_argument;
     if (virtual_port_name(name).empty())
       return std::errc::invalid_argument;
-    if (!session || !session.IsOpen())
-      return std::errc::not_connected;
+    const auto config = setup_virtualdevice_config(client_name, name, direction, endpoint_id);
+
+    try
+    {
+      return use_with_device<midi2v::MidiVirtualDevice>(
+          [&](auto&& attempt) { return sessions.use(client_name, attempt); },
+          [&](const MidiSession& session) {
+        if (!session || !session.IsOpen())
+          throw refused{std::errc::not_connected};
+        return midi2v::MidiVirtualDeviceManager::CreateVirtualDevice(config);
+      }, [&](const MidiSession& session, const midi2v::MidiVirtualDevice& device) {
+        return connect(session, device, handler);
+      });
+    }
+    catch (const refused& e)
+    {
+      return e.error;
+    }
+  }
+
+private:
+  stdx::error
+  connect(const MidiSession& session, const midi2v::MidiVirtualDevice& device, const auto& handler)
+  {
+    if (!device)
+      return std::errc::device_or_resource_busy;
 
     // Roll back the application's session connection if registration or Open
     // fails. The SDK exposes no removal API for the service's private device.
     owner next{new connection{session}};
-    const auto config = setup_virtualdevice_config(manufacturer, name, direction, endpoint_id);
-    const auto device = midi2v::MidiVirtualDeviceManager::CreateVirtualDevice(config);
-    if (!device)
-      return std::errc::device_or_resource_busy;
     next->endpoint = session.CreateEndpointConnection(device.DeviceEndpointDeviceId());
     if (!next->endpoint)
-      return std::errc::address_not_available;
+      throw refused{std::errc::address_not_available};
 
     // A raw COM callback on this private connection would bypass discovery.
     if (next->endpoint.AddMessageProcessingPlugin(device) != MidiMessageProcessingPluginAddResult::Succeeded)
@@ -204,7 +225,7 @@ public:
         return std::errc::io_error;
     }
     if (!next->endpoint.Open())
-      return std::errc::connection_refused;
+      throw refused{std::errc::connection_refused};
     active = std::move(next);
     return {};
   }

@@ -53,7 +53,9 @@ This section applies to `midi_in` and `midi_out` alike.
 
 `open_virtual_port(name)` creates one virtual device per classic input or output:
 one static function block, one UMP group (index 0), in the requested direction
-from the host's point of view.
+from the host's point of view. An input ignores the messages that an application
+sends to the other groups of the endpoint. An output sends any UMP it is given
+as it is: use group 0, the only one that it declares.
 
 The name is cut at its first NUL character and stripped of surrounding spaces,
 tabs and line breaks. What follows the 91st UTF-8 byte is dropped, without
@@ -78,11 +80,23 @@ in.open_virtual_port("My synth");
 The service compares identifiers without case, and refuses one that a live
 virtual device already uses: an input and an output, or two instances of the
 application, need different identifiers. `open_virtual_port` returns
-`std::errc::invalid_argument` for an identifier the service would reject or cut.
+`std::errc::invalid_argument` for an identifier the service would reject or cut,
+and `device_or_resource_busy` or `address_not_available` for one still in use.
+
+An identifier can stay in use after its port is closed:
+
+- After `close_port` in a receive callback, the service releases it a little
+  later, from another thread: try again if opening it at once fails.
+- On builds without the fix above, closing a port that an application was
+  connected to can leave its identifier taken until the service is restarted.
+  This also happens when opening fails after the device was created. To
+  continue without restarting it, open with another identifier.
 
 The service publishes the
 client-facing endpoint after the host opens its private connection. Closing the
 port disconnects it; the same object can then open another port.
+If the shared session does not work any more, for instance because the service
+was restarted, the port opens on a new one.
 If opening fails, libremidi releases its references and disconnects any endpoint
 connection it created in the session. If the service already created a private
 device, the SDK has no explicit remove operation: libremidi cannot guarantee

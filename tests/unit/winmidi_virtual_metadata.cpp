@@ -11,11 +11,16 @@ int main()
 try
 {
   init_apartment();
+  // The rules for names and identifiers do not need the runtime classes.
+  const bool runtime = bool(
+      try_get_activation_factory<midi2v::MidiVirtualDeviceCreationConfig>());
   // Same display name for two instances, not representable as a MIDI product ID.
   const std::string name = std::string(50, 'x') + "\xc3\xa9";
   hstring previous;
   for (auto direction : {MidiFunctionBlockDirection::BlockInput, MidiFunctionBlockDirection::BlockOutput})
   {
+    if (!runtime)
+      break;
     auto config = setup_virtualdevice_config("", name, direction);
     auto info = config.DeclaredEndpointInfo();
     auto id = info.ProductInstanceId();
@@ -45,7 +50,14 @@ try
   static_assert(!valid_virtual_endpoint_id("my synth"));
   static_assert(!valid_virtual_endpoint_id("synth\xc3\xa9"));
   static_assert(!valid_virtual_endpoint_id(std::string_view{"a\0b", 3}));
-  for (int run = 0; run < 2; ++run)
+  if (virtual_product_instance_id("My_Synth-01") != L"my_synth-01"
+      || virtual_product_instance_id() == virtual_product_instance_id()
+      || !valid_virtual_endpoint_id(to_string(virtual_product_instance_id())))
+  {
+    std::cerr << "Wrong endpoint identifier\n";
+    return 1;
+  }
+  for (int run = 0; runtime && run < 2; ++run)
   {
     auto config = setup_virtualdevice_config(
         "", name, MidiFunctionBlockDirection::BlockInput, "My_Synth-01");
@@ -82,6 +94,13 @@ try
   };
   for (const auto& [requested, expected] : names)
   {
+    if (virtual_port_name(requested) != expected)
+    {
+      std::cerr << "Wrong name for a " << requested.size() << "-byte request\n";
+      return 1;
+    }
+    if (!runtime)
+      continue;
     const auto config = setup_virtualdevice_config(
         "", requested, MidiFunctionBlockDirection::BlockOutput);
     const auto block = config.FunctionBlocks().GetAt(0);
@@ -93,6 +112,17 @@ try
                 << requested.size() << "-byte request\n";
       return 1;
     }
+  }
+  if (!virtual_port_name("").empty() || !virtual_port_name(" \t\r\n").empty()
+      || !virtual_port_name(std::string_view{"\0name", 5}).empty())
+  {
+    std::cerr << "A blank name was not refused\n";
+    return 1;
+  }
+  if (!runtime)
+  {
+    std::cout << "Names and identifiers: passed; the runtime is not installed, skipping the rest\n";
+    return 77;
   }
   if (setup_virtualdevice_config("", "x", MidiFunctionBlockDirection::BlockInput)
           .FunctionBlocks().GetAt(0).UIHint() != MidiFunctionBlockUIHint::Receiver)
@@ -115,8 +145,9 @@ try
     }
     // Before any session is used: open reports it without reaching the service.
     virtual_port port;
+    session_handle unused{nullptr};
     if (!rejected
-        || port.open(nullptr, "", unnamed, "", MidiFunctionBlockDirection::BlockInput)
+        || port.open(unused, "", unnamed, "", MidiFunctionBlockDirection::BlockInput)
                != stdx::error{std::errc::invalid_argument})
     {
       std::cerr << "A port without a name was not rejected\n";

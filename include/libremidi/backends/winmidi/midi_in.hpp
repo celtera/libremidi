@@ -73,7 +73,7 @@ public:
     {
       auto input = std::make_shared<port_receiver>(configuration, 0);
       auto err = m_virtual.open(
-          m_owner.get(configuration.client_name), configuration.client_name, port_name,
+          m_owner, configuration.client_name, port_name,
           configuration.virtual_endpoint_id, MidiFunctionBlockDirection::BlockInput,
           [weak = std::weak_ptr{input}](const auto&, const auto& args) {
             if (auto active = weak.lock())

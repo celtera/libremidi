@@ -66,7 +66,7 @@ public:
     try
     {
       auto err = m_virtual.open(
-          m_owner.get(configuration.client_name), configuration.client_name, port_name,
+          m_owner, configuration.client_name, port_name,
           configuration.virtual_endpoint_id, MidiFunctionBlockDirection::BlockOutput);
       if (!err.is_set())
         converter.reset();

@@ -86,8 +86,33 @@ int main() try
   catch (const busy&) { }
   require(made == 7, "a busy endpoint created a session");
 
+  // A virtual device is created once, also when its connection needs a new session.
+  before->connects = false;
+  int devices = 0;
+  const auto host_device = [&](auto&& connect_device) {
+    return w::use_with_device<std::shared_ptr<int>>(
+        [&](auto&& attempt) { return all.use<busy>(current, {}, make, usable, attempt); },
+        [&](const session&) { return std::make_shared<int>(++devices); }, connect_device);
+  };
+  const int connected_device = host_device([&](const session& s, const std::shared_ptr<int>& d) {
+    connect(s);
+    return *d;
+  });
+  require(connected_device == 1 && devices == 1, "the device was created again");
+  require(made == 8 && current != before && all.get({}, make, usable) == current,
+          "the stale session was kept for the virtual device");
+
+  // A failure to create it says nothing about the session.
+  const int created = made;
+  const bool null_device = w::use_with_device<std::shared_ptr<int>>(
+      [&](auto&& attempt) { return all.use<busy>(current, {}, make, usable, attempt); },
+      [](const session&) { return std::shared_ptr<int>{}; },
+      [](const session&, const std::shared_ptr<int>& d) { return !d; });
+  require(null_device && made == created, "a refused device created a session");
+
   std::puts("PASS: shared process and named sessions; closed and stale sessions replaced; "
-            "failures and busy endpoints keep the shared session");
+            "failures and busy endpoints keep the shared session; "
+            "one virtual device across sessions");
   return 0;
 }
 catch (const std::exception& e) { std::fprintf(stderr, "%s\n", e.what()); return 1; }
