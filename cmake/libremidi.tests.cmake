@@ -106,7 +106,7 @@ endif()
 # each skips with exit 0 when no daemon is reachable and arms a watchdog so a
 # lock-corruption regression fails instead of hanging.
 if(LIBREMIDI_HAS_PIPEWIRE)
-  foreach(_pwtest pipewire_context_sync pipewire_context_reconnect pipewire_context_subscriptions
+  foreach(_pwtest pipewire_midi_burst pipewire_context_sync pipewire_context_reconnect pipewire_context_subscriptions
                   pipewire_context_error_scope pipewire_context_shared_teardown
                   pipewire_midi_port_lifecycle pipewire_context_object_errors)
     add_executable(${_pwtest}_test tests/integration/${_pwtest}.cpp)
