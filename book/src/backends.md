@@ -72,6 +72,15 @@ The `JACK_UMP` back-end works with any JACK server: its ports are JACK MIDI port
 that carry the MIDI 2 flag, and Universal MIDI Packets go through them unchanged.
 
 - PipeWire (1.4 and later) knows the flag and converts between such a port and a MIDI 1 client.
-- jack2 (as of 1.9.22) does not: a MIDI 1 client connected to one of these ports
-  receives the UMP bytes as they are, and UMP clients should only be connected to each other.
-  libremidi's own MIDI 1 JACK observer does not list these ports.
+- jack2 (as of 1.9.22) and PipeWire before 1.4 do not: the bytes are passed as they are in both
+  directions. A MIDI 1 client connected to one of these ports receives UMP bytes that it takes
+  for MIDI 1 messages, and MIDI 1 bytes sent to a UMP input come out as meaningless packets.
+  UMP clients should only be connected to each other there.
+- libremidi's MIDI 1 JACK observer neither lists nor announces the UMP ports, and the
+  `JACK_UMP` observer only knows about them.
+
+### Automatic selection
+When no API is asked for, `midi_in` and `midi_out` use the first available back-end whose client
+opens: for instance PipeWire when the JACK library is installed but no JACK server runs.
+`on_error` is called for each one that was tried and did not open, even if a later one works.
+When none does, the object stays on the first that failed, and its methods return errors.
