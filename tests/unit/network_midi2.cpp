@@ -118,6 +118,14 @@ std::vector<uint32_t> notes(int count)
 
 const uint8_t M = 0x4D, I = 0x49, D = 0x44;
 
+// One UMP Data command with one word that tells its sequence number
+bytes data_command(uint16_t sequence)
+{
+  const auto hi = static_cast<uint8_t>(sequence >> 8);
+  const auto lo = static_cast<uint8_t>(sequence);
+  return bytes{M, I, D, I, 0xFF, 1, hi, lo, 0x20, 0x90, hi, lo};
+}
+
 bool has_command(const std::vector<bytes>& datagrams, uint8_t code)
 {
   for (const auto& d : datagrams)
@@ -636,6 +644,54 @@ TEST_CASE("a gap that is being filled is not given up on", "[network_midi2]")
                                0x20903C05, 0x20903C06, 0x20903C07});
 }
 
+TEST_CASE("a Retransmit Error only gives up on what the peer does not have", "[network_midi2]")
+{
+  test_link l;
+  l.connect();
+
+  // 1, 2, 4 and 5 are missing
+  l.host.on_datagram(data_command(0), l.now);
+  l.host.on_datagram(data_command(3), l.now);
+  l.host.on_datagram(data_command(6), l.now);
+
+  SECTION("one error per request, all naming the first command that is left")
+  {
+    // 1 and 2 are gone, 4 and 5 can still be asked for
+    nm2::datagram_writer errors;
+    errors.retransmit_error(1, 4);
+    errors.retransmit_error(1, 4);
+    l.host.on_datagram(errors.bytes, l.now);
+    CHECK(l.host_received == std::vector<uint32_t>{0x20900000, 0x20900003});
+
+    l.host.on_datagram(data_command(4), l.now);
+    l.host.on_datagram(data_command(5), l.now);
+    CHECK(
+        l.host_received
+        == std::vector<uint32_t>{0x20900000, 0x20900003, 0x20900004, 0x20900005, 0x20900006});
+  }
+  SECTION("everything we hold is older than what is left")
+  {
+    nm2::datagram_writer error;
+    error.retransmit_error(1, 100);
+    l.host.on_datagram(error.bytes, l.now);
+    CHECK(l.host_received == std::vector<uint32_t>{0x20900000, 0x20900003, 0x20900006});
+
+    // 7 to 99 may still be on their way
+    l.host.on_datagram(data_command(7), l.now);
+    CHECK(l.host_received.back() == 0x20900007);
+  }
+  SECTION("a number that says nothing new")
+  {
+    nm2::datagram_writer error;
+    error.retransmit_error(0, 0);
+    l.host.on_datagram(error.bytes, l.now);
+    CHECK(l.host_received == std::vector<uint32_t>{0x20900000});
+    // Given up on in due time
+    l.run(1000);
+    CHECK(l.host_received == std::vector<uint32_t>{0x20900000, 0x20900003, 0x20900006});
+  }
+}
+
 TEST_CASE("names always end with a zero", "[network_midi2]")
 {
   // Four bytes exactly: a fifth, zero, has to follow
@@ -690,14 +746,6 @@ TEST_CASE("a side that only listens still shows that it is there", "[network_mid
 
 namespace
 {
-// One UMP Data command with one word that tells its sequence number
-bytes data_command(uint16_t sequence)
-{
-  const auto hi = static_cast<uint8_t>(sequence >> 8);
-  const auto lo = static_cast<uint8_t>(sequence);
-  return bytes{M, I, D, I, 0xFF, 1, hi, lo, 0x20, 0x90, hi, lo};
-}
-
 std::size_t total_bytes(const std::vector<bytes>& datagrams)
 {
   std::size_t n = 0;

@@ -919,6 +919,21 @@ private:
     deliver_in_order(now);
   }
 
+  // The peer has nothing before this sequence number anymore: go on without
+  // what is missing before it. What is missing after it can still come, and
+  // there is one error per request, all saying the same. Not further than what
+  // we hold: what comes after that was never missing.
+  void skip_until(uint16_t first_available, uint64_t now)
+  {
+    while (!m_held.empty() && sequence_after(first_available, m_expected))
+    {
+      const uint16_t next = m_held.front().sequence;
+      m_expected = sequence_after(next, first_available) ? first_available : next;
+      m_gap_since.reset();
+      deliver_in_order(now);
+    }
+  }
+
   // Gives the application what is next in sequence
   void deliver_in_order(uint64_t now)
   {
@@ -1271,9 +1286,8 @@ private:
         break;
 
       case command::retransmit_error:
-        // The peer does not have it anymore: go on with what we hold
-        if (m_state == session_state::established)
-          skip_gap(now);
+        if (m_state == session_state::established && cmd.payload.size() >= 4)
+          skip_until(static_cast<uint16_t>((cmd.payload[0] << 8) | cmd.payload[1]), now);
         break;
 
       case command::session_reset:
