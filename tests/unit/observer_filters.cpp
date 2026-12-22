@@ -86,3 +86,61 @@ TEST_CASE("the defaults lose nothing a backend used to report", "[observer]")
   CHECK(def.accepts(transport_type::hardware));
   CHECK(def.accepts(transport_type::network));
 }
+
+#if defined(LIBREMIDI_ALSA)
+  #include <libremidi/backends/alsa_seq/config.hpp>
+  #include <libremidi/libremidi.hpp>
+
+  #include <chrono>
+  #include <mutex>
+  #include <string>
+  #include <thread>
+  #include <vector>
+
+TEST_CASE("an ALSA client is one endpoint, followed until it closes", "[observer][endpoint]")
+{
+  #if defined(LIBREMIDI_CI)
+  SKIP("GH runners do not have MIDI support");
+  #endif
+
+  using namespace std::chrono_literals;
+  static const std::string name = "libremidi-endpoint-test";
+  std::mutex mtx;
+  std::vector<std::pair<std::string, libremidi::ump_endpoint_info>> events;
+  const auto record = [&](const char* what) {
+    return [&, what](const libremidi::ump_endpoint_info& ep) {
+      std::lock_guard _{mtx};
+      if (ep.name == name)
+        events.emplace_back(what, ep);
+    };
+  };
+
+  libremidi::observer_configuration conf{.track_any = true, .notify_in_constructor = false};
+  conf.endpoint_added = record("added");
+  conf.endpoint_removed = record("removed");
+  libremidi::observer obs{conf, libremidi::alsa_seq::observer_configuration{}};
+
+  {
+    libremidi::midi_out out{{}, libremidi::alsa_seq::output_configuration{.client_name = name}};
+    // The client exists, but does not have any port yet
+    std::this_thread::sleep_for(300ms);
+    {
+      std::lock_guard _{mtx};
+      CHECK(events.empty());
+    }
+    if (out.open_virtual_port("out") != stdx::error{})
+      SKIP("The ALSA sequencer is not available");
+    std::this_thread::sleep_for(300ms);
+  }
+  std::this_thread::sleep_for(300ms);
+
+  std::lock_guard _{mtx};
+  REQUIRE(events.size() == 2);
+  CHECK(events[0].first == "added");
+  CHECK(events[1].first == "removed");
+  // What this client sends
+  REQUIRE(events[0].second.function_blocks.size() == 1);
+  CHECK(events[0].second.function_blocks[0].can_send());
+  CHECK_FALSE(events[0].second.function_blocks[0].can_receive());
+}
+#endif
