@@ -101,7 +101,8 @@ struct test_link
   void connect()
   {
     client.invite(now);
-    run(50 + 4 * latency);
+    // With the Ping by which the host sees that the client is there
+    run(150 + 4 * latency);
   }
 };
 
@@ -489,6 +490,41 @@ TEST_CASE("a silent peer is pinged, then the session times out", "[network_midi2
       pinged |= d.size() >= 12 && d[4] == 0x20;
     CHECK(pinged);
   }
+}
+
+TEST_CASE("only the answer to a ping confirms that a client is there", "[network_midi2][hostile]")
+{
+  nm2::datagram_writer invitation;
+  invitation.identity(nm2::command::invitation, 0, "somebody", "id");
+  test_link l;
+  l.loss = 1.;
+  l.host.on_datagram(invitation.bytes, l.now);
+  REQUIRE(l.host.established());
+  l.sent_by_host.clear();
+
+  // What anybody can send with any address
+  l.host.on_datagram(bytes{M, I, D, I, 0x20, 1, 0, 0, 0, 0, 0, 1}, l.now);
+  l.host.on_datagram(data_command(0), l.now);
+  l.host.on_datagram(bytes{M, I, D, I, 0x21, 1, 0, 0, 0, 0, 0, 1}, l.now);
+  CHECK_FALSE(l.host.confirmed());
+  l.sent_by_host.clear();
+
+  // Asked three times
+  std::vector<bytes> pings;
+  for (int i = 0; i < 5000; i++)
+  {
+    l.sent_by_host.clear();
+    l.host.tick(++l.now);
+    for (const auto& d : l.sent_by_host)
+      if (d[4] == 0x20)
+        pings.push_back(d);
+  }
+  REQUIRE(pings.size() == 3);
+
+  auto reply = pings[2];
+  reply[4] = 0x21;
+  l.host.on_datagram(reply, l.now);
+  CHECK(l.host.confirmed());
 }
 
 TEST_CASE("pings are answered with their identifier", "[network_midi2]")

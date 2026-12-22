@@ -34,6 +34,8 @@ public:
 
   // A client invites again this long after its session ended
   static constexpr uint64_t reinvite_delay_ms = 2000;
+  // And this long after a host had no room for it
+  static constexpr uint64_t reinvite_full_host_delay_ms = 5000;
 
   // How often the timers of the sessions are looked at
   static constexpr std::chrono::milliseconds tick_period{2};
@@ -147,8 +149,8 @@ public:
   }
 
   /// Client: the host does not want us (wrong or missing secret, no room).
-  /// It is not invited again; anything else that ends the session is
-  /// followed by a new invitation every few seconds.
+  /// It is not invited again, unless it only had no room; that, and anything
+  /// else that ends the session, is followed by a new invitation every few seconds.
   bool refused() const
   {
     std::lock_guard lock{m_mutex};
@@ -269,6 +271,14 @@ private:
            || r == authentication_without_prior_invitation;
   }
 
+  // The host may take us later: it was full, or forgot us to make room while
+  // we were authenticating
+  static bool is_temporary(network_midi2::bye_reason r) noexcept
+  {
+    using enum network_midi2::bye_reason;
+    return r == too_many_sessions || r == authentication_without_prior_invitation;
+  }
+
   bool refused_locked() const
   {
     if (m_role != network_midi2::role::client)
@@ -279,16 +289,16 @@ private:
     return false;
   }
 
-  // A full host makes room by forgetting whoever only ever sent an invitation,
-  // the one silent for the longest: invitations cost nothing to forge.
-  // With m_mutex held; false when everybody there has proven to be there.
-  bool forget_an_unproven_session()
+  // A full host makes room by forgetting whoever has not shown to be really at
+  // its address, the one silent for the longest: datagrams cost nothing to forge.
+  // With m_mutex held; false when everybody there has.
+  bool forget_an_unconfirmed_session()
   {
     auto victim = m_sessions.end();
     for (auto it = m_sessions.begin(); it != m_sessions.end(); ++it)
     {
       const auto& s = *it->second;
-      if (s.established() && s.heard_since_established())
+      if (s.established() && s.confirmed())
         continue;
       if (victim == m_sessions.end() || s.last_received() < victim->second->last_received())
         victim = it;
@@ -383,7 +393,8 @@ private:
 
   void on_datagram(std::span<const uint8_t> datagram)
   {
-    if (!network_midi2::datagram_reader{datagram}.valid())
+    if (!network_midi2::datagram_reader{datagram}.valid()
+        || datagram.size() == network_midi2::signature.size())
       return;
 
     std::lock_guard lock{m_mutex};
@@ -394,7 +405,13 @@ private:
       if (m_role != network_midi2::role::host)
         return;
 
-      if (m_sessions.size() >= max_sessions && !forget_an_unproven_session())
+      // Nothing to add to that. Our Bye to those we have no room for brings it,
+      // and would be sent again for it, and so on.
+      if (datagram[network_midi2::signature.size()]
+          == static_cast<uint8_t>(network_midi2::command::bye_reply))
+        return;
+
+      if (m_sessions.size() >= max_sessions && !forget_an_unconfirmed_session())
       {
         network_midi2::datagram_writer w;
         w.bye(network_midi2::bye_reason::too_many_sessions);
@@ -437,10 +454,14 @@ private:
           // host refusing us, invites again: the host may be back later.
           if (m_role == network_midi2::role::client
               && state == network_midi2::session_state::closed && !m_closing
-              && !is_refusal(it->second->close_reason()))
+              && (!is_refusal(it->second->close_reason())
+                  || is_temporary(it->second->close_reason())))
           {
             if (m_reinvite_at == 0)
-              m_reinvite_at = t + reinvite_delay_ms;
+              m_reinvite_at = t
+                              + (is_temporary(it->second->close_reason())
+                                     ? reinvite_full_host_delay_ms
+                                     : reinvite_delay_ms);
             else if (t >= m_reinvite_at)
             {
               m_reinvite_at = 0;

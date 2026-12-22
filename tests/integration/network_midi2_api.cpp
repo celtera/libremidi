@@ -10,8 +10,11 @@
 #include <boost/asio/io_context.hpp>
 #include <boost/asio/ip/udp.hpp>
 
+#include <atomic>
 #include <chrono>
+#include <memory>
 #include <mutex>
+#include <span>
 #include <string_view>
 #include <thread>
 #include <vector>
@@ -392,6 +395,84 @@ TEST_CASE("a new port does not give a new series of guesses", "[network_midi2][a
   // Half a second of them: the first, and one more on a slow machine
   CHECK(looked_at >= 1);
   CHECK(looked_at <= 2);
+}
+
+TEST_CASE("strangers that send more than an invitation do not keep clients out", "[network_midi2][api]")
+{
+  std::atomic<int> received_words{0};
+  libremidi::net_ump::midi2_udp_endpoint host{nullptr, {}};
+  host.on_ump = [&](std::span<const uint32_t> w) { received_words += int(w.size()); };
+  const int port = free_port();
+  REQUIRE(host.open_host("127.0.0.1", port) == stdx::error{});
+
+  // Somebody who is really there, and says nothing
+  libremidi::net_ump::midi2_udp_endpoint quiet{nullptr, {}};
+  REQUIRE(quiet.open_client("127.0.0.1", port) == stdx::error{});
+  REQUIRE(quiet.wait_until_established(2s));
+  std::this_thread::sleep_for(300ms);
+
+  std::vector<std::unique_ptr<peer>> strangers;
+  for (int i = 0; i < 40; i++)
+  {
+    auto& p = *strangers.emplace_back(std::make_unique<peer>(port));
+    p.invite();
+    nm2::datagram_writer w;
+    w.ping(nm2::command::ping, 1);
+    p.send(w);
+  }
+  std::this_thread::sleep_for(100ms);
+
+  libremidi::net_ump::midi2_udp_endpoint client{nullptr, {}};
+  REQUIRE(client.open_client("127.0.0.1", port) == stdx::error{});
+  CHECK(client.wait_until_established(2s));
+
+  // The quiet one has not lost its place: its data still arrives
+  REQUIRE(quiet.send_ump(some_ump.data(), some_ump.size()) == stdx::error{});
+  for (int i = 0; i < 400 && received_words == 0; i++)
+    std::this_thread::sleep_for(5ms);
+  CHECK(received_words == int(some_ump.size()));
+}
+
+TEST_CASE("a client that found the host full gets in later", "[network_midi2][api]")
+{
+  libremidi::net_ump::midi2_udp_endpoint host{nullptr, {}};
+  const int port = free_port();
+  REQUIRE(host.open_host("127.0.0.1", port) == stdx::error{});
+
+  // As many as there is room for, all really there
+  std::vector<std::unique_ptr<peer>> others;
+  for (std::size_t i = 0; i < host.max_sessions; i++)
+  {
+    auto& p = *others.emplace_back(std::make_unique<peer>(port));
+    p.invite();
+    REQUIRE(p.answer_ping());
+  }
+  std::this_thread::sleep_for(50ms);
+
+  // One more is refused, and what it says to that is not answered again
+  peer refused{port};
+  refused.invite();
+  const auto bye = refused.wait_for_command(nm2::command::bye);
+  REQUIRE(bye.size() == 8);
+  CHECK(bye[6] == static_cast<uint8_t>(nm2::bye_reason::too_many_sessions));
+  nm2::datagram_writer reply;
+  reply.simple(nm2::command::bye_reply);
+  refused.send(reply);
+  CHECK(refused.receive(100ms).empty());
+
+  libremidi::net_ump::midi2_udp_endpoint client{nullptr, {}};
+  REQUIRE(client.open_client("127.0.0.1", port) == stdx::error{});
+  CHECK_FALSE(client.wait_until_established(1s));
+  CHECK(client.refused());
+
+  // Somebody leaves
+  nm2::datagram_writer leave;
+  leave.bye(nm2::bye_reason::user_terminated);
+  others.back()->send(leave);
+
+  for (int i = 0; i < 80 && client.established_sessions() == 0; i++)
+    std::this_thread::sleep_for(100ms);
+  CHECK(client.established_sessions() == 1);
 }
 
 TEST_CASE("two hosts cannot have the same port", "[network_midi2][api]")

@@ -493,9 +493,10 @@ public:
 
   /// When the last datagram of the peer arrived
   uint64_t last_received() const noexcept { return m_last_received; }
-  /// Whether the peer was heard again after the session was established:
-  /// an invitation alone can come from anybody, with any source address.
-  bool heard_since_established() const noexcept { return m_heard_since_established; }
+  /// Host: whether the peer has shown that it receives what we send to its
+  /// address, by answering a Ping or knowing the secret. Anything else can be
+  /// sent by anybody, with any source address.
+  bool confirmed() const noexcept { return m_confirmed; }
 
   const std::string& remote_endpoint_name() const noexcept { return m_remote_name; }
   const std::string& remote_product_instance_id() const noexcept { return m_remote_piid; }
@@ -589,8 +590,6 @@ public:
 
     m_last_received = now;
     m_ping_pending = false;
-    if (m_state == session_state::established)
-      m_heard_since_established = true;
 
     m_data_commands = 0;
     m_data_commands_in_sequence = 0;
@@ -728,7 +727,8 @@ private:
     m_ping_sent = now;
     m_ping_pending = false;
     m_ping_awaited = false;
-    m_heard_since_established = false;
+    m_confirmed = false;
+    m_confirmation_pings = 0;
     m_retransmit_allowance = retransmit_allowance_max();
     m_retransmit_refilled = now;
     set_state(session_state::established);
@@ -851,6 +851,19 @@ private:
     }
   }
 
+  void send_ping(uint64_t now)
+  {
+    m_ping_pending = true;
+    m_ping_sent = now;
+    // The same question until it is answered: a late answer is still one
+    if (!m_ping_awaited)
+      m_ping_id = m_random();
+    m_ping_awaited = true;
+    datagram_writer w;
+    w.ping(command::ping, m_ping_id);
+    flush(w);
+  }
+
   void tick_established(uint64_t now)
   {
     // Peer gone, or not answering our Session Reset
@@ -872,21 +885,23 @@ private:
         = now - std::max(m_last_sent_data, m_ping_sent) >= configuration.ping_interval;
     if (peer_silent || we_are_silent)
     {
-      m_ping_pending = true;
-      m_ping_sent = now;
-      // The same question until it is answered: a late answer is still one
-      if (!m_ping_awaited)
-        m_ping_id = m_random();
-      m_ping_awaited = true;
-      datagram_writer w;
-      w.ping(command::ping, m_ping_id);
-      flush(w);
+      send_ping(now);
 
       // And an empty command of data with it. A peer that started again
       // without us noticing may answer pings from anybody, but will refuse
       // data that belongs to no session: that is how we learn about it.
       if (!m_reset_pending)
         send_data_command({}, now);
+    }
+
+    // Is somebody really there? A few times, as a datagram can be lost, and a
+    // moment after our answer to the invitation, for it to arrive first.
+    if (m_role == role::host && !m_confirmed && m_confirmation_pings < 3
+        && now - m_ping_sent
+               >= (m_confirmation_pings == 0 ? first_confirmation_ms : next_confirmation_ms))
+    {
+      m_confirmation_pings++;
+      send_ping(now);
     }
 
     // After the last data, empty commands carry its repeats and let the
@@ -1331,7 +1346,10 @@ private:
             !m_ping_awaited || id != m_ping_id)
           reply.nak(nak_reason::bad_ping_reply, cmd.header);
         else
+        {
           m_ping_awaited = false;
+          m_confirmed = true;
+        }
         break;
 
       case command::ump_data:
@@ -1488,6 +1506,7 @@ private:
           configuration.product_instance_id);
       *failures = {};
       establish(now);
+      m_confirmed = true;
       return;
     }
 
@@ -1546,6 +1565,8 @@ private:
   static constexpr uint64_t late_answer_ms = 1000;
   // A peer that skips what it cannot get does so well within this
   static constexpr uint64_t refused_patience_ms = 500;
+  static constexpr uint64_t first_confirmation_ms = 100;
+  static constexpr uint64_t next_confirmation_ms = 1000;
   // Two seconds in all: a few lost datagrams must not end the session
   static constexpr uint64_t reset_retry_ms = 200;
   static constexpr int max_reset_attempts = 10;
@@ -1569,7 +1590,8 @@ private:
 
   // Liveness
   uint64_t m_last_received = 0;
-  bool m_heard_since_established = false;
+  bool m_confirmed = false;
+  int m_confirmation_pings = 0;
   bool m_ping_pending = false;
   // A Ping of ours has not been answered yet
   bool m_ping_awaited = false;
