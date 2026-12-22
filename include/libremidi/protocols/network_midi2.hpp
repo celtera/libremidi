@@ -479,8 +479,7 @@ public:
 
   /// Host: can be shared between the sessions with one address, as a client is
   /// free to change its port.
-  std::shared_ptr<authentication_failures> failures
-      = std::make_shared<authentication_failures>();
+  std::shared_ptr<authentication_failures> failures = std::make_shared<authentication_failures>();
 
   role get_role() const noexcept { return m_role; }
   session_state state() const noexcept { return m_state; }
@@ -1555,8 +1554,8 @@ private:
   // What arrives at a command per millisecond while one is waited for
   static constexpr std::size_t max_held_commands = 512;
   // The longest answer to one command: a nonce and names, or names and a Session Reset
-  static constexpr std::size_t max_answer_bytes
-      = 4 + 16 + (max_endpoint_name_bytes / 4 + 1) * 4 + (max_product_instance_id_bytes / 4 + 1) * 4;
+  static constexpr std::size_t max_answer_bytes = 4 + 16 + (max_endpoint_name_bytes / 4 + 1) * 4
+                                                  + (max_product_instance_id_bytes / 4 + 1) * 4;
   static constexpr int max_requests_per_datagram = 64;
   // What is further ahead than this is not waited for
   static constexpr uint16_t max_sequence_jump = 4096;

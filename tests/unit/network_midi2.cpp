@@ -577,7 +577,8 @@ TEST_CASE("UMP data outside a session is answered with Bye", "[network_midi2]")
   CHECK(l.host_received.empty());
 }
 
-TEST_CASE("resets and retransmit requests outside a session are answered with Bye", "[network_midi2]")
+TEST_CASE(
+    "resets and retransmit requests outside a session are answered with Bye", "[network_midi2]")
 {
   test_link l;
   const bytes request
@@ -1037,7 +1038,8 @@ TEST_CASE("data of the old numbering is not taken for the new one", "[network_mi
   CHECK(l.host_received == std::vector<uint32_t>{0x20900000, 0x20900001});
 }
 
-TEST_CASE("a Session Reset that is not answered is sent again, then ends the session", "[network_midi2]")
+TEST_CASE(
+    "a Session Reset that is not answered is sent again, then ends the session", "[network_midi2]")
 {
   test_link l;
   l.connect();

@@ -369,8 +369,7 @@ private:
     {
       if (m_failures.size() >= max_failures && oldest != m_failures.end())
         m_failures.erase(oldest);
-      it = m_failures
-               .emplace(address, std::make_shared<network_midi2::authentication_failures>())
+      it = m_failures.emplace(address, std::make_shared<network_midi2::authentication_failures>())
                .first;
     }
     return it->second;
@@ -411,8 +410,7 @@ private:
           == static_cast<uint8_t>(network_midi2::command::bye_reply))
         return;
 
-      if (m_closing
-          || (m_sessions.size() >= max_sessions && !forget_an_unconfirmed_session()))
+      if (m_closing || (m_sessions.size() >= max_sessions && !forget_an_unconfirmed_session()))
       {
         network_midi2::datagram_writer w;
         w.bye(
@@ -461,10 +459,10 @@ private:
                   || is_temporary(it->second->close_reason())))
           {
             if (m_reinvite_at == 0)
-              m_reinvite_at = t
-                              + (is_temporary(it->second->close_reason())
-                                     ? reinvite_full_host_delay_ms
-                                     : reinvite_delay_ms);
+              m_reinvite_at
+                  = t
+                    + (is_temporary(it->second->close_reason()) ? reinvite_full_host_delay_ms
+                                                                : reinvite_delay_ms);
             else if (t >= m_reinvite_at)
             {
               m_reinvite_at = 0;

@@ -384,7 +384,8 @@ TEST_CASE("a new port does not give a new series of guesses", "[network_midi2][a
   {
     peer p{port};
     p.invite();
-    const auto request = p.wait_for_command(nm2::command::invitation_reply_authentication_required);
+    const auto request
+        = p.wait_for_command(nm2::command::invitation_reply_authentication_required);
     REQUIRE(!request.empty());
     nm2::datagram_writer wrong;
     wrong.begin(nm2::command::invitation_with_authentication, 8);
@@ -397,7 +398,8 @@ TEST_CASE("a new port does not give a new series of guesses", "[network_midi2][a
   CHECK(looked_at <= 2);
 }
 
-TEST_CASE("strangers that send more than an invitation do not keep clients out", "[network_midi2][api]")
+TEST_CASE(
+    "strangers that send more than an invitation do not keep clients out", "[network_midi2][api]")
 {
   std::atomic<int> received_words{0};
   libremidi::net_ump::midi2_udp_endpoint host{nullptr, {}};
