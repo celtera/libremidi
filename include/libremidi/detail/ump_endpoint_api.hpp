@@ -80,7 +80,7 @@ public:
       std::string_view local_name) = 0;
 
   /// Create and open a virtual endpoint
-  virtual stdx::error open_virtual(std::string_view port_name)
+  virtual stdx::error open_virtual(std::string_view /*port_name*/)
   {
     return std::errc::function_not_supported;
   }
@@ -95,7 +95,7 @@ public:
   }
 
   /// Set port name if supported
-  virtual stdx::error set_port_name(std::string_view name)
+  virtual stdx::error set_port_name(std::string_view /*name*/)
   {
     return std::errc::function_not_supported;
   }
@@ -108,7 +108,7 @@ public:
   virtual stdx::error send_ump(const uint32_t* words, size_t count) = 0;
 
   /// Schedule UMP for future delivery (optional)
-  virtual stdx::error schedule_ump(int64_t timestamp, const uint32_t* words, size_t count)
+  virtual stdx::error schedule_ump(int64_t /*timestamp*/, const uint32_t* words, size_t count)
   {
     // Default: immediate send, ignore timestamp
     return send_ump(words, count);
@@ -128,7 +128,7 @@ public:
   }
 
   /// Request protocol change
-  virtual stdx::error request_protocol(midi_protocol protocol)
+  virtual stdx::error request_protocol(midi_protocol /*protocol*/)
   {
     return std::errc::function_not_supported;
   }

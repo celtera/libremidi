@@ -415,7 +415,7 @@ LIBREMIDI_INLINE
 bool ump_backend_available() noexcept
 {
   bool found = false;
-  midi2::for_all_backends([&]<typename Backend>(Backend& backend) {
+  midi2::for_all_backends([&]<typename Backend>(Backend& /*backend*/) {
     // Check if backend supports the new endpoint API
     if constexpr (!std::is_void_v<typename Backend::midi_endpoint>)
     {
@@ -433,7 +433,7 @@ libremidi::API default_ump_api() noexcept
   {
     // Check if this API supports the new endpoint API
     bool has_endpoint_support = false;
-    midi2::for_backend(api, [&]<typename Backend>(Backend& backend) {
+    midi2::for_backend(api, [&]<typename Backend>(Backend& /*backend*/) {
       if constexpr (!std::is_void_v<typename Backend::midi_endpoint>)
       {
         has_endpoint_support = true;

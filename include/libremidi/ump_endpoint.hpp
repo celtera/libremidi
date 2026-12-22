@@ -100,6 +100,8 @@ private:
   std::unique_ptr<ump_endpoint_api> m_impl;
 };
 
+// FIXME not implemented yet
+#if 0
 class local_endpoint;
 struct connection
 {
@@ -181,6 +183,7 @@ class LIBREMIDI_EXPORT local_endpoint
 
   std::array<function_block_info, 255> blocks;
 };
+#endif
 
 //=============================================================================
 // Utility Functions
