@@ -797,8 +797,63 @@ TEST_CASE("the answer to a datagram stays one datagram", "[network_midi2][hostil
   l.host.on_datagram(junk, l.now);
 
   REQUIRE(l.sent_by_host.size() == 1);
-  CHECK(l.sent_by_host[0].size() <= nm2::max_datagram_bytes + 8);
+  CHECK(l.sent_by_host[0].size() <= nm2::max_datagram_bytes);
   CHECK(l.host.established());
+}
+
+TEST_CASE("invitations are of little use to flood somebody else", "[network_midi2][hostile]")
+{
+  // The longest answers there are
+  test_link l{
+      {.endpoint_name = std::string(98, 'n'), .product_instance_id = std::string(42, 'p')}, {}};
+  l.loss = 1.;
+
+  SECTION("without names: refused")
+  {
+    const bytes invitation{M, I, D, I, 0x01, 0, 0, 0};
+    l.host.on_datagram(invitation, l.now);
+    REQUIRE(l.sent_by_host.size() == 1);
+    CHECK(l.sent_by_host[0] == bytes{M, I, D, I, 0x8F, 1, 0x03, 0, 0x01, 0, 0, 0});
+    CHECK(l.host.state() == nm2::session_state::idle);
+  }
+  SECTION("many in a datagram: answered once")
+  {
+    const uint8_t code = GENERATE(0x01, 0x02);
+    CAPTURE(int(code));
+    l.host.on_datagram(bytes{M, I, D, I, 0x01, 2, 1, 0, 0x41, 0, 0, 0, 0x42, 0, 0, 0}, l.now);
+    REQUIRE(l.host.established());
+    REQUIRE(l.sent_by_host.size() == 1);
+    const auto one_answer = l.sent_by_host[0].size();
+    l.sent_by_host.clear();
+
+    bytes invitations{M, I, D, I};
+    for (int i = 0; i < 20; i++)
+    {
+      invitations.insert(invitations.end(), {code, 8, 1, 0, 0x41, 0, 0, 0});
+      invitations.resize(invitations.size() + 28);
+    }
+    l.host.on_datagram(invitations, l.now);
+    REQUIRE(l.sent_by_host.size() == 1);
+    CHECK(l.sent_by_host[0].size() == one_answer);
+  }
+}
+
+TEST_CASE("the last answer of a full datagram still fits", "[network_midi2][hostile]")
+{
+  test_link l{
+      {.endpoint_name = std::string(98, 'n'), .product_instance_id = std::string(42, 'p')}, {}};
+  l.connect();
+  l.sent_by_host.clear();
+
+  // Pings for just under a datagram of answers, then what has the longest one
+  bytes data{M, I, D, I};
+  for (int i = 0; i < 174; i++)
+    data.insert(data.end(), {0x20, 1, 0, 0, 0, 0, 0, 1});
+  data.insert(data.end(), {0x01, 2, 1, 0, 0x41, 0, 0, 0, 0x42, 0, 0, 0});
+  l.host.on_datagram(data, l.now);
+
+  REQUIRE(l.sent_by_host.size() == 1);
+  CHECK(l.sent_by_host[0].size() <= nm2::max_datagram_bytes);
 }
 
 TEST_CASE("a sequence number from far ahead is not waited for", "[network_midi2][hostile]")

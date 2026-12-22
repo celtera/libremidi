@@ -15,6 +15,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 // Network MIDI 2.0 (UDP)
@@ -553,6 +554,7 @@ public:
 
     m_data_commands = 0;
     m_data_commands_in_sequence = 0;
+    m_invitation_answered = false;
 
     datagram_writer reply;
     command_view cmd;
@@ -560,8 +562,16 @@ public:
     {
       // Answers stay within one datagram of ours, whatever is asked:
       // past that, only data is still looked at.
-      if (reply.size() >= max_datagram_bytes && cmd.code != command::ump_data)
+      if (reply.size() + max_answer_bytes > max_datagram_bytes && cmd.code != command::ump_data)
         continue;
+
+      // The answer to an invitation is many times longer than the shortest
+      // invitation, and goes to whatever address is written on the datagram.
+      if (cmd.code == command::invitation || cmd.code == command::invitation_with_authentication)
+      {
+        if (std::exchange(m_invitation_answered, true))
+          continue;
+      }
 
       on_command(cmd, reply, now);
       if (m_state == session_state::closed)
@@ -1334,7 +1344,8 @@ private:
       reply.nak(nak_reason::command_not_expected, cmd.header);
       return;
     }
-    if (cmd.payload.size() < std::size_t{cmd.specific_1} * 4)
+    // At least one word for each of the two names
+    if (cmd.payload.size() < std::max<std::size_t>(cmd.specific_1, 2) * 4)
     {
       reply.nak(nak_reason::command_malformed, cmd.header);
       return;
@@ -1390,6 +1401,11 @@ private:
       reply.nak(nak_reason::command_not_expected, cmd.header);
       return;
     }
+    if (cmd.payload.size() < 32)
+    {
+      reply.nak(nak_reason::command_malformed, cmd.header);
+      return;
+    }
     if (m_state == session_state::established)
     {
       reply.identity(
@@ -1400,11 +1416,6 @@ private:
     if (m_state != session_state::authenticating)
     {
       reply.bye(bye_reason::authentication_without_prior_invitation);
-      return;
-    }
-    if (cmd.payload.size() < 32)
-    {
-      reply.nak(nak_reason::command_malformed, cmd.header);
       return;
     }
 
@@ -1459,6 +1470,9 @@ private:
 
   // What arrives at a command per millisecond while one is waited for
   static constexpr std::size_t max_held_commands = 512;
+  // The longest answer to one command: a nonce and names, or names and a Session Reset
+  static constexpr std::size_t max_answer_bytes
+      = 4 + 16 + (max_endpoint_name_bytes / 4 + 1) * 4 + (max_product_instance_id_bytes / 4 + 1) * 4;
   static constexpr int max_requests_per_datagram = 64;
   // What is further ahead than this is not waited for
   static constexpr uint16_t max_sequence_jump = 4096;
@@ -1528,6 +1542,7 @@ private:
   // In the datagram being read
   int m_data_commands = 0;
   int m_data_commands_in_sequence = 0;
+  bool m_invitation_answered = false;
   int m_out_of_sequence_datagrams = 0;
 
   std::minstd_rand m_random{std::random_device{}()};
