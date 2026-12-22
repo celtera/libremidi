@@ -110,9 +110,11 @@ std::optional<UINT> find_port(const Port& wanted) noexcept
   // The old index is not an identity. A listed port names an occurrence.
   std::string_view numbered;
   UINT ordinal = 0;
-  if (!parse_numbered_name(display, numbered, ordinal)
-      || (!port_name.empty() && numbered != port_name))
+  if (!parse_numbered_name(display, numbered, ordinal))
     ordinal = 0;
+  // When the names disagree, port_name is tried first. It can also hold a
+  // label, or a copy of the display name: the occurrence is then the fallback.
+  const bool agree = port_name.empty() || numbered == port_name;
 
   // Other selectors, and occurrences that are gone, open by raw name: the
   // first device of that name, as before occurrences were numbered.
@@ -142,15 +144,19 @@ std::optional<UINT> find_port(const Port& wanted) noexcept
       if (++seen == ordinal)
       {
         if (!device || model)
-          return i;
+        {
+          if (agree)
+            return i;
+          numbered_model = i;
+        }
         occurrence = i;
       }
-      if (occurrence && numbered_model)
+      if (agree && occurrence && numbered_model)
         return numbered_model;
     }
     if (name == raw)
     {
-      if (ordinal == 0 && (!device || model))
+      if ((ordinal == 0 || !agree) && (!device || model))
         return i;
       if (!raw_first)
         raw_first = i;
@@ -158,7 +164,9 @@ std::optional<UINT> find_port(const Port& wanted) noexcept
         raw_model = i;
     }
   }
-  for (auto match : {occurrence, raw_model, raw_first, numbered_model, numbered_first})
+  if (agree && occurrence)
+    return occurrence;
+  for (auto match : {raw_model, raw_first, numbered_model, occurrence, numbered_first})
     if (match)
       return match;
   return {};

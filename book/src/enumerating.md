@@ -17,7 +17,10 @@ against the current devices, in this order:
    the listed form and agrees with the raw name, if one is given.
 2. Otherwise, or if that occurrence is no longer there, the first device whose
    raw name is `port_name`. Without a `port_name`, the display name is tried as
-   a raw name, then the name it numbers.
+   a raw name.
+3. The occurrence that the display name designates even if it disagrees with
+   `port_name`, which can hold a label or a copy of the display name. If that
+   occurrence is no longer there, the first device with the name it numbers.
 
 At each step, if the selector carries WinMM manufacturer and product IDs and
 several devices share the name, one with these IDs is preferred. Different IDs

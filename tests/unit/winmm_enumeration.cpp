@@ -257,7 +257,7 @@ void openings(direction& d, auto& backend)
   CHECK(open(Port{{.display_name = "Keys 2 1"}}) == 2); // Name itself ends in a number.
   CHECK(open(Port{{.display_name = "Pad 01"}}) == -1);
   CHECK(open(Port{{.display_name = "Nothing 1"}}) == -1);
-  CHECK(open(Port{{.port_name = "Nothing", .display_name = "Pad 1"}}) == -1);
+  CHECK(open(Port{{.port_name = "Nothing", .display_name = "Pad"}}) == -1);
   CHECK(open(Port{{.port = 0}}) == -1);
 
   // Selectors that previous versions opened: built by hand, saved before
@@ -284,6 +284,18 @@ void openings(direction& d, auto& backend)
   CHECK(open(Port{{.device = stale, .port_name = "Pad", .display_name = "Pad 1"}}) == 1);
   CHECK(open(Port{{.device = stale, .port_name = "Pad"}}) == 1);
   CHECK(open(Port{{.display_name = "Pad"}}) == 1);
+  // port_name holds a label or a copy of the display name: fall back to the latter.
+  d.devices = {{L"Keys"}, {L"Keys", 7}, {L"Pad"}};
+  CHECK(open(Port{{.port_name = "My pad", .display_name = "Pad 1"}}) == 2);
+  CHECK(open(Port{{.port_name = "Keys 1", .display_name = "Keys 1"}}) == 0);
+  CHECK(open(Port{{.port_name = "Keys 2", .display_name = "Keys 2"}}) == 1);
+  CHECK(open(Port{{.port_name = "Keys 3", .display_name = "Keys 3"}}) == 0);
+  CHECK(open(Port{{.device = seven, .port_name = "Label", .display_name = "Keys 2"}}) == 1);
+  CHECK(open(Port{{.device = seven, .port_name = "Label", .display_name = "Keys 1"}}) == 1);
+  CHECK(open(Port{{.device = stale, .port_name = "Label", .display_name = "Keys 2"}}) == 1);
+  CHECK(open(Port{{.port_name = "Pad", .display_name = "Keys 2"}}) == 2);
+  d.devices = {{L"Keys"}, {L"Keys"}, {L"Keys 2"}};
+  CHECK(open(Port{{.port_name = "Keys 2", .display_name = "Keys 2"}}) == 2);
   d.devices = {{L"Port 2"}};
   CHECK(open(Port{{.port_name = "Port 2", .display_name = "Port 2"}}) == 0);
   CHECK(open(Port{{.display_name = "Port 2"}}) == 0);
