@@ -2828,8 +2828,14 @@ cmidi2_convert_midi1_to_ump(cmidi2_midi_conversion_context* context)
             outputUmpLen = 2;
             break;
           case CMIDI2_STATUS_NOTE_ON:
-            m2 = cmidi2_ump_midi2_note_on(
-                context->group, channel, byte2, NO_ATTRIBUTE_TYPE, byte3 << 9, NO_ATTRIBUTE_DATA);
+            // Velocity 0 is a note off in MIDI 1 only: 0x8000 per the UMP specification, D.3.1
+            if (byte3 == 0)
+              m2 = cmidi2_ump_midi2_note_off(
+                  context->group, channel, byte2, NO_ATTRIBUTE_TYPE, 0x8000, NO_ATTRIBUTE_DATA);
+            else
+              m2 = cmidi2_ump_midi2_note_on(
+                  context->group, channel, byte2, NO_ATTRIBUTE_TYPE, byte3 << 9,
+                  NO_ATTRIBUTE_DATA);
             outputUmpLen = 2;
             break;
           case CMIDI2_STATUS_PAF:

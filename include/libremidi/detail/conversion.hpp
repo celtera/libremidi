@@ -115,6 +115,16 @@ LIBREMIDI_STATIC auto u14_to_u32(uint16_t in) -> uint32_t
   return cmidi2_upscale_14_to_32(in);
 }
 
+//! MIDI 1 writes some note offs as a note on of velocity 0. In MIDI 2 that would
+//! be an audible note on: the UMP specification (Appendix D.3.1) translates it
+//! to a note off of velocity 0x8000.
+LIBREMIDI_STATIC auto midi1_note_on_to_midi2(
+    uint8_t group, uint8_t channel, uint8_t note, uint8_t velocity, uint16_t scaled) -> int64_t
+{
+  return velocity == 0 ? cmidi2_ump_midi2_note_off(group, channel, note, 0, 0x8000, 0)
+                       : cmidi2_ump_midi2_note_on(group, channel, note, 0, scaled, 0);
+}
+
 LIBREMIDI_STATIC bool
 cmidi2_midi1_channel_voice_to_midi2(const uint8_t* bytes, std::size_t sz, cmidi2_ump* output)
 {
@@ -135,7 +145,7 @@ cmidi2_midi1_channel_voice_to_midi2(const uint8_t* bytes, std::size_t sz, cmidi2
     }
     case libremidi::message_type::NOTE_ON: {
       const int64_t msg
-          = cmidi2_ump_midi2_note_on(group, channel, bytes[1], 0, u7_to_u16(bytes[2]), 0);
+          = midi1_note_on_to_midi2(group, channel, bytes[1], bytes[2], u7_to_u16(bytes[2]));
       cmidi2_reverse(msg, output);
       break;
     }
@@ -203,7 +213,7 @@ cmidi2_ump_upgrade_midi1_channel_voice_to_midi2(const cmidi2_ump* input, cmidi2_
       break;
     }
     case CMIDI2_STATUS_NOTE_ON: {
-      const int64_t msg = cmidi2_ump_midi2_note_on(group, channel, b1, 0, u7_to_u16(b2), 0);
+      const int64_t msg = midi1_note_on_to_midi2(group, channel, b1, b2, u7_to_u16(b2));
       cmidi2_reverse(msg, output);
       break;
     }
@@ -544,7 +554,7 @@ private:
         put(cmidi2_ump_midi2_note_off(group, channel, b1, 0, uint16_t(b2) << 9, 0));
         break;
       case CMIDI2_STATUS_NOTE_ON:
-        put(cmidi2_ump_midi2_note_on(group, channel, b1, 0, uint16_t(b2) << 9, 0));
+        put(midi1_note_on_to_midi2(group, channel, b1, b2, uint16_t(b2) << 9));
         break;
       case CMIDI2_STATUS_PAF:
         put(cmidi2_ump_midi2_paf(group, channel, b1, uint32_t(b2) << 25));
