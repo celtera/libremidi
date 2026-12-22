@@ -79,6 +79,17 @@ TEST_CASE("a release gives up when the callback does not run", "[semaphore]")
   callback.join();
 }
 
+TEST_CASE("requests made after the callback stopped do not each wait", "[semaphore]")
+{
+  semaphore_pair_lock lock;
+  lock.check_client_released();
+
+  const auto t0 = std::chrono::steady_clock::now();
+  for (int i = 0; i < 5; i++)
+    CHECK_FALSE(lock.prepare_release_client());
+  CHECK(std::chrono::steady_clock::now() - t0 < 1900ms);
+}
+
 TEST_CASE("a cycle does not answer a request made after it started", "[semaphore]")
 {
   semaphore_pair_lock lock;
