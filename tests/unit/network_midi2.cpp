@@ -1144,10 +1144,10 @@ TEST_CASE("every authentication request has its own nonce", "[network_midi2][hos
       if (d.size() >= 24 && d[4] == 0x12)
         nonces.emplace_back(d.begin() + 8, d.begin() + 24);
     };
-    // The same time for all of them: the clock is not what tells them apart
+    // The same times for all of them: the clock is not what tells them apart
     host.on_datagram(invitation.bytes, 1000);
     host.on_datagram(wrong, 1000);
-    host.on_datagram(wrong, 1000);
+    host.on_datagram(wrong, 5000);
   }
 
   REQUIRE(nonces.size() == 24);
@@ -1162,6 +1162,47 @@ TEST_CASE("every authentication request has its own nonce", "[network_midi2][hos
             nonces[a].begin() + 4 * w, nonces[a].begin() + 4 * w + 4, nonces[b].begin() + 4 * w));
     }
   }
+}
+
+TEST_CASE("guessing the secret gets slower and slower", "[network_midi2][hostile]")
+{
+  bytes nonce;
+  std::vector<bytes> answers;
+  nm2::session host{nm2::role::host, {.shared_secret = "opensesame"}};
+  host.send_datagram = [&](std::span<const uint8_t> d) {
+    answers.emplace_back(d.begin(), d.end());
+    if (d.size() >= 24 && d[4] == 0x12)
+      nonce.assign(d.begin() + 8, d.begin() + 24);
+  };
+  nm2::datagram_writer invitation;
+  invitation.identity(nm2::command::invitation, 1, "somebody", "id");
+  const auto guess = [&](std::string_view secret, uint64_t now) {
+    nm2::datagram_writer w;
+    w.begin(nm2::command::invitation_with_authentication, 8);
+    w.raw(nm2::sha256::hash(nonce, secret));
+    host.on_datagram(w.bytes, now);
+  };
+
+  // One guess per millisecond for a minute, inviting again as soon as it is over
+  int looked_at = 0;
+  uint64_t now = 1000;
+  for (; now < 61000; now++)
+  {
+    if (host.state() != nm2::session_state::authenticating)
+      host.on_datagram(invitation.bytes, now);
+    answers.clear();
+    guess("letmein", now);
+    looked_at += !answers.empty();
+  }
+  // At 0, 0.5, 1.5, 3.5 and 7.5 s, then every 8 s
+  CHECK(looked_at == 11);
+
+  // The right one is let in, once it is looked at
+  now += 8000;
+  if (host.state() != nm2::session_state::authenticating)
+    host.on_datagram(invitation.bytes, now);
+  guess("opensesame", now);
+  CHECK(host.established());
 }
 
 TEST_CASE("a client that never answers the authentication request is forgotten", "[network_midi2]")

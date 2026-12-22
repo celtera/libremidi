@@ -10,6 +10,7 @@
 #include <cstring>
 #include <deque>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <random>
 #include <span>
@@ -376,6 +377,30 @@ struct datagram_writer
 inline constexpr std::size_t max_endpoint_name_bytes = 98;
 inline constexpr std::size_t max_product_instance_id_bytes = 42;
 
+/// Wrong answers to authentication requests. Each makes the next attempt wait
+/// longer, and a new invitation does not change that: guessing has to be slow.
+struct authentication_failures
+{
+  int count = 0;
+  // Attempts are not looked at before this
+  uint64_t blocked_until = 0;
+
+  // Without failures for this long, it starts again from nothing
+  static constexpr uint64_t forget_after_ms = 60000;
+  bool over(uint64_t now) const noexcept
+  {
+    return count == 0 || now >= blocked_until + forget_after_ms;
+  }
+
+  void add(uint64_t now) noexcept
+  {
+    if (over(now))
+      count = 0;
+    count++;
+    blocked_until = now + (uint64_t{500} << std::min(count - 1, 4));
+  }
+};
+
 struct session_configuration
 {
   // UMP Endpoint name, UTF-8, at most 98 bytes
@@ -451,6 +476,11 @@ public:
   }
 
   session_configuration configuration;
+
+  /// Host: can be shared between the sessions with one address, as a client is
+  /// free to change its port.
+  std::shared_ptr<authentication_failures> failures
+      = std::make_shared<authentication_failures>();
 
   role get_role() const noexcept { return m_role; }
   session_state state() const noexcept { return m_state; }
@@ -1406,10 +1436,7 @@ private:
       // Asked whatever capabilities the invitation announces:
       // some clients authenticate without announcing it.
       if (m_state != session_state::authenticating)
-      {
         new_nonce(now);
-        m_authentication_attempts = 0;
-      }
       set_state(session_state::authenticating);
       reply.identity(
           command::invitation_reply_authentication_required, 0, configuration.endpoint_name,
@@ -1449,15 +1476,23 @@ private:
       return;
     }
 
+    // Too soon after a wrong one. The client invites again until it is answered.
+    if (now < failures->blocked_until)
+      return;
+
     const auto expected = sha256::hash(m_nonce, configuration.shared_secret);
     if (std::equal(expected.begin(), expected.end(), cmd.payload.begin()))
     {
       reply.identity(
           command::invitation_reply_accepted, 0, configuration.endpoint_name,
           configuration.product_instance_id);
+      *failures = {};
       establish(now);
+      return;
     }
-    else if (++m_authentication_attempts >= 3)
+
+    failures->add(now);
+    if (failures->count >= 3)
     {
       reply.bye(bye_reason::authentication_failed);
       finish(bye_reason::authentication_failed, false);
@@ -1531,7 +1566,6 @@ private:
   uint64_t m_invite_sent = 0;
   bool m_invitation_pending = false;
   std::array<uint8_t, 16> m_nonce{};
-  int m_authentication_attempts = 0;
 
   // Liveness
   uint64_t m_last_received = 0;

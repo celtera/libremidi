@@ -2,6 +2,7 @@
 
 #include "../include_catch.hpp"
 
+#include <libremidi/backends/net/midi2_udp.hpp>
 #include <libremidi/configurations.hpp>
 #include <libremidi/libremidi.hpp>
 #include <libremidi/protocols/network_midi2.hpp>
@@ -14,6 +15,8 @@
 #include <string_view>
 #include <thread>
 #include <vector>
+
+namespace nm2 = libremidi::network_midi2;
 
 namespace
 {
@@ -98,6 +101,74 @@ Port port_of(const auto& midi)
   p.api = midi.get_current_api();
   return p;
 }
+
+// A bare socket that says to a host what a session of ours would not
+struct peer
+{
+  using udp = boost::asio::ip::udp;
+  boost::asio::io_context ctx;
+  udp::socket socket{ctx, udp::endpoint{boost::asio::ip::make_address("127.0.0.1"), 0}};
+  udp::endpoint host;
+
+  explicit peer(int port)
+      : host{boost::asio::ip::make_address("127.0.0.1"), static_cast<unsigned short>(port)}
+  {
+    socket.non_blocking(true);
+  }
+
+  void send(const nm2::datagram_writer& w)
+  {
+    boost::system::error_code ec;
+    socket.send_to(boost::asio::buffer(w.bytes), host, 0, ec);
+  }
+
+  void invite()
+  {
+    nm2::datagram_writer w;
+    w.identity(nm2::command::invitation, 0, "somebody", "somebody");
+    send(w);
+  }
+
+  // The next datagram, or nothing
+  std::vector<uint8_t> receive(std::chrono::milliseconds timeout = 0ms)
+  {
+    const auto end = std::chrono::steady_clock::now() + timeout;
+    for (;;)
+    {
+      std::vector<uint8_t> data(2000);
+      udp::endpoint from;
+      boost::system::error_code ec;
+      data.resize(socket.receive_from(boost::asio::buffer(data), from, 0, ec));
+      if (!ec || std::chrono::steady_clock::now() >= end)
+        return data;
+      std::this_thread::sleep_for(1ms);
+    }
+  }
+
+  // The next datagram that starts with this command, or nothing
+  std::vector<uint8_t>
+  wait_for_command(nm2::command code, std::chrono::milliseconds timeout = 2000ms)
+  {
+    const auto end = std::chrono::steady_clock::now() + timeout;
+    while (std::chrono::steady_clock::now() < end)
+      if (auto data = receive(10ms); data.size() > 4 && data[4] == static_cast<uint8_t>(code))
+        return data;
+    return {};
+  }
+
+  // Answers the Ping of the host, as somebody who really is at this address can
+  bool answer_ping()
+  {
+    const auto data = wait_for_command(nm2::command::ping);
+    if (data.size() < 12)
+      return false;
+    nm2::datagram_writer w;
+    w.begin(nm2::command::ping_reply, 1);
+    w.raw(std::span{data}.subspan(8, 4));
+    send(w);
+    return true;
+  }
+};
 
 const std::vector<uint32_t> some_ump{
     0x40903C00, 0xFFFF0000,            // MIDI 2 note on
@@ -297,6 +368,30 @@ TEST_CASE("invitations from nowhere do not keep real clients out", "[network_mid
   REQUIRE(out.open_port(port_of<libremidi::output_port>(out), "client") == stdx::error{});
   REQUIRE(out.send_ump(some_ump.data(), some_ump.size()) == stdx::error{});
   CHECK(r.wait_for(some_ump.size()) == some_ump);
+}
+
+TEST_CASE("a new port does not give a new series of guesses", "[network_midi2][api]")
+{
+  libremidi::net_ump::midi2_udp_endpoint host{nullptr, {.shared_secret = "open sesame"}};
+  const int port = free_port();
+  REQUIRE(host.open_host("127.0.0.1", port) == stdx::error{});
+
+  int looked_at = 0;
+  for (int i = 0; i < 10; i++)
+  {
+    peer p{port};
+    p.invite();
+    const auto request = p.wait_for_command(nm2::command::invitation_reply_authentication_required);
+    REQUIRE(!request.empty());
+    nm2::datagram_writer wrong;
+    wrong.begin(nm2::command::invitation_with_authentication, 8);
+    wrong.raw(nm2::sha256::digest{});
+    p.send(wrong);
+    looked_at += !p.receive(50ms).empty();
+  }
+  // Half a second of them: the first, and one more on a slow machine
+  CHECK(looked_at >= 1);
+  CHECK(looked_at <= 2);
 }
 
 TEST_CASE("two hosts cannot have the same port", "[network_midi2][api]")

@@ -29,6 +29,9 @@ public:
   // At most this many clients at a time for a host
   static constexpr std::size_t max_sessions = 32;
 
+  // At most this many addresses whose failed authentications are remembered
+  static constexpr std::size_t max_failures = 256;
+
   // A client invites again this long after its session ended
   static constexpr uint64_t reinvite_delay_ms = 2000;
 
@@ -323,9 +326,44 @@ private:
         on_ump(words);
     };
     s->on_state = [this](network_midi2::session_state) { m_changed.notify_all(); };
+    if (m_role == network_midi2::role::host && !m_configuration.shared_secret.empty())
+      s->failures = failures_of(remote.address());
     auto& ref = *s;
     m_sessions[remote] = std::move(s);
     return ref;
+  }
+
+  // Those of all the sessions with this address, also the ones that are over.
+  // With m_mutex held
+  std::shared_ptr<network_midi2::authentication_failures>
+  failures_of(const boost::asio::ip::address& address)
+  {
+    const auto t = now();
+    auto oldest = m_failures.end();
+    for (auto it = m_failures.begin(); it != m_failures.end();)
+    {
+      const bool in_use = it->second.use_count() > 1;
+      if (!in_use && it->second->over(t))
+      {
+        it = m_failures.erase(it);
+        continue;
+      }
+      if (!in_use
+          && (oldest == m_failures.end()
+              || it->second->blocked_until < oldest->second->blocked_until))
+        oldest = it;
+      ++it;
+    }
+    auto it = m_failures.find(address);
+    if (it == m_failures.end())
+    {
+      if (m_failures.size() >= max_failures && oldest != m_failures.end())
+        m_failures.erase(oldest);
+      it = m_failures
+               .emplace(address, std::make_shared<network_midi2::authentication_failures>())
+               .first;
+    }
+    return it->second;
   }
 
   void receive()
@@ -425,6 +463,8 @@ private:
   mutable std::recursive_mutex m_mutex;
   std::condition_variable_any m_changed;
   std::map<udp::endpoint, std::unique_ptr<network_midi2::session>> m_sessions;
+  std::map<boost::asio::ip::address, std::shared_ptr<network_midi2::authentication_failures>>
+      m_failures;
 
   bool m_closing = false;
   uint64_t m_reinvite_at = 0;
