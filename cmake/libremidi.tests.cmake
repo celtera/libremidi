@@ -26,6 +26,9 @@ target_link_libraries(conversion_test PRIVATE libremidi Catch2::Catch2WithMain)
 add_executable(controller_translation_test tests/unit/controller_translation.cpp)
 target_link_libraries(controller_translation_test PRIVATE libremidi Catch2::Catch2WithMain)
 
+add_executable(ump_endpoint_info_test tests/unit/ump_endpoint_info.cpp)
+target_link_libraries(ump_endpoint_info_test PRIVATE libremidi Catch2::Catch2WithMain)
+
 add_executable(error_test tests/unit/error.cpp)
 target_link_libraries(error_test PRIVATE libremidi Catch2::Catch2WithMain)
 
@@ -67,6 +70,7 @@ target_link_libraries(observer_filters_test PRIVATE libremidi Catch2::Catch2With
 include(CTest)
 add_test(NAME conversion_test COMMAND conversion_test)
 add_test(NAME controller_translation_test COMMAND controller_translation_test)
+add_test(NAME ump_endpoint_info_test COMMAND ump_endpoint_info_test)
 add_test(NAME error_test COMMAND error_test)
 add_test(NAME midiin_test COMMAND midiin_test --allow-running-no-tests)
 add_test(NAME midiout_test COMMAND midiout_test --allow-running-no-tests)
