@@ -135,4 +135,10 @@ std::vector<libremidi::output_port> observer::get_output_ports() const noexcept
 {
   return m_impl->get_output_ports();
 }
+
+LIBREMIDI_INLINE
+std::vector<libremidi::ump_endpoint_info> observer::get_endpoints() const noexcept
+{
+  return m_impl->get_endpoints();
+}
 }

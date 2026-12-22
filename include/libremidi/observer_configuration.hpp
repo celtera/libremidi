@@ -1,10 +1,12 @@
 #pragma once
 #include <libremidi/port_information.hpp>
+#include <libremidi/ump_endpoint_info.hpp>
 
 NAMESPACE_LIBREMIDI
 {
 using input_port_callback = std::function<void(const input_port&)>;
 using output_port_callback = std::function<void(const output_port&)>;
+using endpoint_callback = std::function<void(const ump_endpoint_info&)>;
 struct observer_configuration
 {
   midi_error_callback on_error{};
@@ -14,6 +16,12 @@ struct observer_configuration
   input_port_callback input_removed{};
   output_port_callback output_added{};
   output_port_callback output_removed{};
+
+  // UMP endpoints. Only reported by the ALSA sequencer back-ends for now.
+  endpoint_callback endpoint_added{};
+  endpoint_callback endpoint_removed{};
+  // The name, protocol or function blocks of a known endpoint changed
+  endpoint_callback endpoint_updated{};
 
   // Observe hardware ports
   uint32_t track_hardware : 1 = true;
@@ -32,7 +40,8 @@ struct observer_configuration
 
   bool has_callbacks() const noexcept
   {
-    return input_added || input_removed || output_added || output_removed;
+    return input_added || input_removed || output_added || output_removed || endpoint_added
+           || endpoint_removed || endpoint_updated;
   }
 
   /**

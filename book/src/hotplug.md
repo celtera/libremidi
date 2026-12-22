@@ -25,4 +25,13 @@ On CoreMIDI, a removal callback receives the port's metadata as observed when
 the endpoint was discovered. This also applies to ports already connected when
 the observer starts, even if `notify_in_constructor` is false.
 
+With the ALSA sequencer back-ends, `endpoint_added`, `endpoint_updated` and
+`endpoint_removed` do the same for UMP endpoints: one per sequencer client, with
+its function blocks. A client that is not a UMP one gets a block per port.
+`observer::get_endpoints()` returns the current ones. The other back-ends do not
+report endpoints yet.
+
+ALSA gives the number of a closed client to the next one. When this happens
+quickly, the new client can be reported as updated, removed, then added.
+
 See `midiobserve.cpp` or `emscripten_midiin.cpp` for an example.
