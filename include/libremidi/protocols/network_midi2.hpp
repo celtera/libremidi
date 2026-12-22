@@ -1351,6 +1351,13 @@ private:
       return;
     }
 
+    if (m_state == session_state::closing)
+    {
+      // Still leaving
+      reply.bye(m_close_reason);
+      return;
+    }
+
     if (m_state == session_state::established)
     {
       // Our answer was lost: say it again, the session goes on.

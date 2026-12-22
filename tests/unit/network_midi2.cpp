@@ -250,6 +250,25 @@ TEST_CASE("a session opens, carries UMP both ways and closes", "[network_midi2]"
   CHECK(l.client.established());
 }
 
+TEST_CASE("an invitation does not bring back a session that is closing", "[network_midi2]")
+{
+  test_link l;
+  l.connect();
+  const auto invitation = l.sent_by_client.at(0);
+
+  // Our Bye is lost, and the client invites again meanwhile
+  l.loss = 1.;
+  l.host.close(l.now, nm2::bye_reason::power_down);
+  l.sent_by_host.clear();
+  l.host.on_datagram(invitation, l.now);
+  CHECK(l.host.state() == nm2::session_state::closing);
+  REQUIRE(l.sent_by_host.size() == 1);
+  CHECK(l.sent_by_host[0] == bytes{M, I, D, I, 0xF0, 0, 0x02, 0});
+
+  l.host.on_datagram(bytes{M, I, D, I, 0xF1, 0, 0, 0}, l.now);
+  CHECK(l.host.state() == nm2::session_state::closed);
+}
+
 TEST_CASE("sending needs an established session and whole packets", "[network_midi2]")
 {
   test_link l;
