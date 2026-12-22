@@ -509,6 +509,8 @@ public:
 
   /// Sends whole UMPs. Fails when the session is not established, or when
   /// the words do not end on a UMP boundary.
+  /// While both sides start their streams again the words wait for the peer to
+  /// be ready, and this fails when too many are waiting.
   stdx::error send_ump(const uint32_t* words, std::size_t count, uint64_t now)
   {
     if (m_state != session_state::established)
@@ -521,6 +523,14 @@ public:
       if (i + n > count)
         return std::errc::bad_message;
       i += n;
+    }
+
+    if (m_reset_pending)
+    {
+      if (count > max_waiting_words - m_waiting.size())
+        return std::errc::no_buffer_space;
+      m_waiting.insert(m_waiting.end(), words, words + count);
+      return stdx::error{};
     }
 
     for (std::size_t i = 0; i < count;)
@@ -578,6 +588,13 @@ public:
         break;
     }
     flush(reply);
+
+    // What waited for the end of a Session Reset, after our answer to one
+    if (m_state == session_state::established && !m_reset_pending && !m_waiting.empty())
+    {
+      const auto words = std::exchange(m_waiting, {});
+      send_ump(words.data(), words.size(), now);
+    }
 
     if (m_state == session_state::established)
     {
@@ -676,6 +693,7 @@ private:
   void establish(uint64_t now)
   {
     reset_streams();
+    m_waiting.clear();
     m_last_sent_data = now;
     m_ping_sent = now;
     m_ping_pending = false;
@@ -710,6 +728,7 @@ private:
   //
   // Until the peer says that it has started again, the data that arrives is
   // still of the old numbering, and would look like data from far ahead.
+  // And we may not send any.
   void restart_streams(uint64_t now)
   {
     reset_streams();
@@ -804,8 +823,10 @@ private:
 
   void tick_established(uint64_t now)
   {
-    // Peer gone
-    if (now - m_last_received >= configuration.timeout)
+    // Peer gone, or not answering our Session Reset
+    if (now - m_last_received >= configuration.timeout
+        || (m_reset_pending && m_reset_attempts >= max_reset_attempts
+            && now - m_reset_sent >= reset_retry_ms))
     {
       send_bye(bye_reason::timeout);
       finish(bye_reason::timeout, false);
@@ -834,13 +855,15 @@ private:
       // And an empty command of data with it. A peer that started again
       // without us noticing may answer pings from anybody, but will refuse
       // data that belongs to no session: that is how we learn about it.
-      send_data_command({}, now);
+      if (!m_reset_pending)
+        send_data_command({}, now);
     }
 
     // After the last data, empty commands carry its repeats and let the
     // receiver see that it has everything.
     // Not before the rest of an answer that is still to go out: they come after it
-    if (m_has_sent_data && m_idle_commands < configuration.idle_commands && !m_retransmit_from)
+    if (m_has_sent_data && m_idle_commands < configuration.idle_commands && !m_retransmit_from
+        && !m_reset_pending)
     {
       const int repeats = std::max(configuration.forward_error_correction, 1);
       uint64_t wait = configuration.idle_first;
@@ -858,20 +881,14 @@ private:
     if (m_retransmit_from && now - m_last_retransmit_request >= continuation_wait_ms)
       continue_retransmission(now);
 
-    // Our Session Reset was not answered: again, a few times. After that the
-    // peer is taken to have done it, rather than not listened to anymore.
+    // Our Session Reset was not answered: again
     if (m_reset_pending && now - m_reset_sent >= reset_retry_ms)
     {
-      if (m_reset_attempts >= 3)
-        m_reset_pending = false;
-      else
-      {
-        m_reset_attempts++;
-        m_reset_sent = now;
-        datagram_writer w;
-        w.simple(command::session_reset);
-        flush(w);
-      }
+      m_reset_attempts++;
+      m_reset_sent = now;
+      datagram_writer w;
+      w.simple(command::session_reset);
+      flush(w);
     }
 
     // A command is missing and what follows it is waiting. Longer each time:
@@ -1200,6 +1217,14 @@ private:
     std::copy_n(digest.begin(), m_nonce.size(), m_nonce.begin());
   }
 
+  void refuse_outside_session(datagram_writer& reply)
+  {
+    // A client that is still inviting says nothing: the host may have
+    // accepted already, in an answer that was lost and will come again.
+    if (m_state != session_state::closing && m_state != session_state::inviting)
+      reply.bye(bye_reason::session_not_established);
+  }
+
   void on_command(const command_view& cmd, datagram_writer& reply, uint64_t now)
   {
     switch (cmd.code)
@@ -1282,17 +1307,15 @@ private:
       case command::ump_data:
         if (m_state == session_state::established)
           on_ump_data(cmd, now);
-        // A client that is still inviting says nothing: the host may have
-        // accepted already, in an answer that was lost and will come again.
-        else if (m_state != session_state::closing && m_state != session_state::inviting)
-          reply.bye(bye_reason::session_not_established);
+        else
+          refuse_outside_session(reply);
         break;
 
       case command::retransmit_request:
         if (m_state == session_state::established)
           on_retransmit_request(cmd, reply, now);
         else
-          reply.nak(nak_reason::command_not_expected, cmd.header);
+          refuse_outside_session(reply);
         break;
 
       case command::retransmit_error:
@@ -1310,7 +1333,7 @@ private:
           reply.simple(command::session_reset_reply);
         }
         else
-          reply.nak(nak_reason::command_not_expected, cmd.header);
+          refuse_outside_session(reply);
         break;
 
       case command::session_reset_reply:
@@ -1488,7 +1511,10 @@ private:
   static constexpr uint64_t late_answer_ms = 1000;
   // A peer that skips what it cannot get does so well within this
   static constexpr uint64_t refused_patience_ms = 500;
+  // Two seconds in all: a few lost datagrams must not end the session
   static constexpr uint64_t reset_retry_ms = 200;
+  static constexpr int max_reset_attempts = 10;
+  static constexpr std::size_t max_waiting_words = 65536;
   static constexpr uint64_t continuation_wait_ms = 250;
   static constexpr uint64_t continuation_batch = 32;
 
@@ -1535,6 +1561,8 @@ private:
   bool m_reset_pending = false;
   uint64_t m_reset_sent = 0;
   int m_reset_attempts = 0;
+  // Words to send once it has
+  std::vector<uint32_t> m_waiting;
   // The last request we could not answer
   std::optional<uint16_t> m_refused_sequence;
   uint64_t m_refused_at = 0;

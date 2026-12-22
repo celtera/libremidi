@@ -541,6 +541,26 @@ TEST_CASE("UMP data outside a session is answered with Bye", "[network_midi2]")
   CHECK(l.host_received.empty());
 }
 
+TEST_CASE("resets and retransmit requests outside a session are answered with Bye", "[network_midi2]")
+{
+  test_link l;
+  const bytes request
+      = GENERATE(bytes{M, I, D, I, 0x82, 0, 0, 0}, bytes{M, I, D, I, 0x80, 1, 0, 0, 0, 1, 0, 0});
+  const bytes bye{M, I, D, I, 0xF0, 0, 0x05, 0};
+  l.host.on_datagram(request, l.now);
+  REQUIRE(l.sent_by_host.size() == 1);
+  CHECK(l.sent_by_host[0] == bye);
+
+  l.connect();
+  l.client.close(l.now);
+  l.run(50);
+  REQUIRE(l.host.state() == nm2::session_state::closed);
+  l.sent_by_host.clear();
+  l.host.on_datagram(request, l.now);
+  REQUIRE(l.sent_by_host.size() == 1);
+  CHECK(l.sent_by_host[0] == bye);
+}
+
 TEST_CASE("a ping reply nobody asked for is refused", "[network_midi2]")
 {
   test_link l;
@@ -979,7 +999,7 @@ TEST_CASE("data of the old numbering is not taken for the new one", "[network_mi
   CHECK(l.host_received == std::vector<uint32_t>{0x20900000, 0x20900001});
 }
 
-TEST_CASE("a Session Reset that is not answered is sent again, then taken as done", "[network_midi2]")
+TEST_CASE("a Session Reset that is not answered is sent again, then ends the session", "[network_midi2]")
 {
   test_link l;
   l.connect();
@@ -988,17 +1008,57 @@ TEST_CASE("a Session Reset that is not answered is sent again, then taken as don
   l.host.on_datagram(invitation, l.now);
   l.sent_by_host.clear();
 
-  for (int i = 0; i < 700; i++)
+  for (int i = 0; i < 1000; i++)
     l.host.tick(l.now++);
   int resets = 0;
   for (const auto& d : l.sent_by_host)
     resets += d == bytes{M, I, D, I, 0x82, 0, 0, 0};
-  CHECK(resets == 2);
+  CHECK(resets == 4);
+  // And nothing else: neither pings with data, nor the empty commands
+  CHECK_FALSE(has_command(l.sent_by_host, 0xFF));
+  CHECK(l.host.established());
 
-  // No answer ever came: data is listened to again all the same
-  l.host_received.clear();
+  for (int i = 0; i < 2000; i++)
+    l.host.tick(l.now++);
+  CHECK(l.host.state() == nm2::session_state::closed);
+  CHECK(l.host.close_reason() == nm2::bye_reason::timeout);
+  CHECK(l.sent_by_host.back() == bytes{M, I, D, I, 0xF0, 0, 0x04, 0});
+}
+
+TEST_CASE("UMP waits for the answer to a Session Reset", "[network_midi2]")
+{
+  test_link l;
+  l.connect();
+  const auto invitation = l.sent_by_client.at(0);
   l.host.on_datagram(data_command(0), l.now);
-  CHECK(l.host_received == std::vector<uint32_t>{0x20900000});
+  l.host.on_datagram(invitation, l.now);
+  REQUIRE(has_command(l.sent_by_host, 0x82));
+  l.sent_by_host.clear();
+
+  const auto words = notes(3);
+  CHECK(l.host.send_ump(words.data(), 2, l.now) == stdx::error{});
+  CHECK(l.host.send_ump(words.data() + 2, 4, l.now) == stdx::error{});
+  CHECK(l.sent_by_host.empty());
+
+  // Not without limit
+  const std::vector<uint32_t> too_much(100000, 0x20903C40);
+  CHECK(l.host.send_ump(too_much.data(), too_much.size(), l.now) == std::errc::no_buffer_space);
+
+  SECTION("then goes out with the new numbering")
+  {
+    l.host.on_datagram(bytes{M, I, D, I, 0x83, 0, 0, 0}, l.now);
+    REQUIRE(l.sent_by_host.size() == 1);
+    nm2::datagram_writer expected;
+    expected.ump_data(0, words);
+    CHECK(l.sent_by_host[0] == expected.bytes);
+  }
+  SECTION("or after our answer, when the peer resets as well")
+  {
+    l.host.on_datagram(bytes{M, I, D, I, 0x82, 0, 0, 0}, l.now);
+    REQUIRE(l.sent_by_host.size() == 2);
+    CHECK(l.sent_by_host[0] == bytes{M, I, D, I, 0x83, 0, 0, 0});
+    CHECK(l.sent_by_host[1][4] == 0xFF);
+  }
 }
 
 TEST_CASE("a long retransmission ends with the command that was asked for", "[network_midi2]")
@@ -1212,13 +1272,13 @@ TEST_CASE("a peer that keeps asking for what is gone gets a new start", "[networ
 
   SECTION("and sees the new numbering, although we have nothing to send")
   {
+    l.host.on_datagram(bytes{M, I, D, I, 0x83, 0, 0, 0}, l.now);
     l.sent_by_host.clear();
-    for (int i = 0; i < 300; i++)
+    for (int i = 0; i < 255; i++)
       l.host.tick(l.now++);
-    // The reset once more, as nobody answered it, and an empty command
-    REQUIRE(l.sent_by_host.size() == 2);
-    CHECK(l.sent_by_host[0] == bytes{M, I, D, I, 0x82, 0, 0, 0});
-    CHECK(l.sent_by_host[1] == bytes{M, I, D, I, 0xFF, 0, 0, 0});
+    // An empty command
+    REQUIRE(l.sent_by_host.size() == 1);
+    CHECK(l.sent_by_host[0] == bytes{M, I, D, I, 0xFF, 0, 0, 0});
   }
 
   SECTION("what was never sent is no reason for it")
