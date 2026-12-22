@@ -98,7 +98,14 @@ inline bool runtime_available() noexcept
   const auto api = try_get_activation_factory<MidiApi, IMidiApiStatics>();
   // Legacy API mode is a choice of the user (a registry value), not a failure:
   // there is no service then, and the other backends are the ones to use.
-  return api && api.GetCurrentlySelectedApiMode() != MidiApiMode::LegacyMode;
+  try
+  {
+    return api && api.GetCurrentlySelectedApiMode() != MidiApiMode::LegacyMode;
+  }
+  catch (...)
+  {
+    return false;
+  }
 #else
   return false;
 #endif
@@ -111,7 +118,14 @@ inline bool service_available() noexcept
   if (!runtime_available())
     return false;
   const auto api = try_get_activation_factory<MidiApi, IMidiApiStatics>();
-  return api && api.EnsureServiceAvailable();
+  try
+  {
+    return api && api.EnsureServiceAvailable();
+  }
+  catch (...)
+  {
+    return false;
+  }
 }
 
 inline midi2v::MidiVirtualDeviceCreationConfig setup_virtualdevice_config(
