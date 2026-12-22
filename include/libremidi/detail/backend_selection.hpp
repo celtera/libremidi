@@ -1,0 +1,59 @@
+#pragma once
+#include <libremidi/api.hpp>
+#include <libremidi/config.hpp>
+#include <libremidi/error.hpp>
+
+#include <exception>
+#include <memory>
+#include <utility>
+#include <vector>
+
+NAMESPACE_LIBREMIDI
+{
+  // These always open, whether or not the system has working MIDI: they are only selected when
+  // nothing else is available, never to replace a back-end that is available but fails to open.
+  constexpr bool opens_without_midi_system(libremidi::API api) noexcept
+  {
+    switch (api)
+    {
+      case libremidi::API::KEYBOARD:
+      case libremidi::API::NETWORK:
+      case libremidi::API::NETWORK_UMP:
+      case libremidi::API::RAW_IO:
+      case libremidi::API::RAW_IO_UMP:
+      case libremidi::API::DUMMY:
+        return true;
+      default:
+        return false;
+    }
+  }
+
+  // Automatic selection: gives the first object whose client opens, or null.
+  // The first one that did not open is kept in failed, for when nothing else works.
+  // The errors of the objects that are skipped have been reported through on_error.
+  template <typename T>
+  std::unique_ptr<T> select_backend(
+      const std::vector<libremidi::API>& apis, std::unique_ptr<T>& failed, auto&& create)
+  {
+    for (const auto& api : apis)
+    {
+      if (failed && opens_without_midi_system(api))
+        continue;
+
+      try
+      {
+        if (std::unique_ptr<T> impl = create(api))
+        {
+          if (impl->is_client_open() == stdx::error{})
+            return impl;
+          if (!failed)
+            failed = std::move(impl);
+        }
+      }
+      catch (const std::exception&)
+      {
+      }
+    }
+    return {};
+  }
+}

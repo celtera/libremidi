@@ -124,6 +124,7 @@ target_sources(libremidi PRIVATE
     include/libremidi/backends/winuwp/observer.hpp
     include/libremidi/backends/winuwp.hpp
 
+    include/libremidi/detail/backend_selection.hpp
     include/libremidi/detail/conversion.hpp
     include/libremidi/detail/memory.hpp
     include/libremidi/detail/midi_api.hpp
