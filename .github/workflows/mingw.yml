@@ -45,7 +45,15 @@ jobs:
             ninja:p
             toolchain:p
             cppwinrt:p
-            boost:p
+            ${{ matrix.sys != 'mingw64' && 'boost:p' || '' }}
+
+      # MINGW64 no longer packages Boost. Use only the portable headers, not UCRT libraries.
+      - name: Install Boost headers for MINGW64
+        if: matrix.sys == 'mingw64'
+        shell: msys2 {0}
+        run: |
+          pacman -S --needed --noconfirm mingw-w64-ucrt-x86_64-boost &&
+            cp -R /ucrt64/include/boost /mingw64/include/
 
       - name: Build debug
         shell: msys2 {0}
