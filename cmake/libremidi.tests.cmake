@@ -43,6 +43,9 @@ if(NOT LIBREMIDI_HEADER_ONLY)
   target_link_libraries(c_api_test PRIVATE libremidi Catch2::Catch2WithMain)
 endif()
 
+add_executable(ump_endpoint_info_test tests/unit/ump_endpoint_info.cpp)
+target_link_libraries(ump_endpoint_info_test PRIVATE libremidi Catch2::Catch2WithMain)
+
 add_executable(error_test tests/unit/error.cpp)
 target_link_libraries(error_test PRIVATE libremidi Catch2::Catch2WithMain)
 
@@ -92,6 +95,7 @@ add_test(NAME controller_translation_test COMMAND controller_translation_test)
 if(TARGET c_api_test)
   add_test(NAME c_api_test COMMAND c_api_test)
 endif()
+add_test(NAME ump_endpoint_info_test COMMAND ump_endpoint_info_test)
 add_test(NAME error_test COMMAND error_test)
 add_test(NAME midiin_test COMMAND midiin_test --allow-running-no-tests)
 add_test(NAME midiout_test COMMAND midiout_test --allow-running-no-tests)
