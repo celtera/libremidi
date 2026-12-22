@@ -25,14 +25,6 @@ struct mpe_protocol
     upper  // Manager = Ch16, Members = Ch15 downward
   };
 
-  enum class note_tracking_mode : uint8_t
-  {
-    last,    // Most recently played note gets expression (default per spec)
-    lowest,  // Lowest pitch
-    highest, // Highest pitch
-    all      // All notes on channel receive expression
-  };
-
   struct zone_config
   {
     zone_type type{zone_type::lower};
@@ -58,7 +50,6 @@ struct mpe_protocol
     uint8_t channel{};         // 1-16
     uint8_t note{};            // 0-127
     uint8_t strike_velocity{}; // Note On velocity
-    uint8_t lift_velocity{};   // Note Off velocity (0 while held)
     uint16_t pitch_bend{8192}; // 14-bit raw, 8192 = center
     uint8_t timbre{};          // CC74 value
     uint8_t pressure{};        // Channel aftertouch value
@@ -260,9 +251,6 @@ struct mpe_configuration
   //! Initial zone setup. Inactive by default.
   mpe_protocol::zone_config lower_zone{mpe_protocol::zone_type::lower, 1, 0, 2, 48};
   mpe_protocol::zone_config upper_zone{mpe_protocol::zone_type::upper, 16, 0, 2, 48};
-
-  //! Note tracking mode for receiver side
-  mpe_protocol::note_tracking_mode tracking_mode{mpe_protocol::note_tracking_mode::last};
 
   libremidi::midi_error_callback on_error{};
 };
@@ -935,8 +923,8 @@ private:
 
     if (note_count < max_active_notes)
     {
-      notes[note_count++] = {channel,         note,        velocity,      0,
-                             expr.pitch_bend, expr.timbre, expr.pressure, true};
+      notes[note_count++] = {channel,     note,          velocity, expr.pitch_bend,
+                             expr.timbre, expr.pressure, true};
     }
   }
 

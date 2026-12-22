@@ -206,7 +206,7 @@ int main(int argc, char* argv[])
   winrt::init_apartment();
 #endif
 
-  auto api = libremidi::API::ALSA_SEQ;
+  auto api = libremidi::midi1::default_api();
 
   if (argc > 1 && std::string_view(argv[1]) == "send")
     run_sender(api);
