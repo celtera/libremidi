@@ -36,11 +36,6 @@ struct libjack
       return;
     }
 
-    // Version
-#if defined(LIBREMIDI_HAS_JACK_GET_VERSION)
-    LIBREMIDI_SYMBOL_INIT(jack, get_version)
-#endif
-
     // Client
     LIBREMIDI_SYMBOL_INIT(jack, client_open)
     LIBREMIDI_SYMBOL_INIT(jack, client_close)
@@ -81,11 +76,6 @@ struct libjack
 
   dylib_loader library;
   bool available{true};
-
-  // Version
-#if defined(LIBREMIDI_HAS_JACK_GET_VERSION)
-  LIBREMIDI_SYMBOL_DEF(jack, get_version)
-#endif
 
   // Client
   LIBREMIDI_SYMBOL_DEF(jack, client_open)
