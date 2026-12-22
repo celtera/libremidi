@@ -86,7 +86,14 @@ public:
     // neither usable nor reopenable.
     outHandle = nullptr;
     if (result != MMSYSERR_NOERROR)
+    {
+      // The destructor has no other way to report it.
+      libremidi_handle_warning(
+          configuration,
+          "error closing Windows MM MIDI output "
+          "port (midiOutClose).");
       return from_mmerr(result);
+    }
     return {};
   }
 
