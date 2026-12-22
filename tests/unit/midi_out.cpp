@@ -72,7 +72,8 @@ TEST_CASE("creation", "[midi_out]")
 TEST_CASE("sending messages with span", "[midi_out]")
 {
   libremidi::midi_out midi{{}, libremidi::dummy_configuration{}};
-  REQUIRE(midi.open_virtual_port() == stdx::error{});
+  // Without a dummy back-end, this can be one that does not open
+  (void)midi.open_virtual_port();
 
   unsigned char data[3]{};
   midi.send_message(std::span<unsigned char>(data, 3));
