@@ -2,6 +2,7 @@
 #include <libremidi/backends/winmm/error_domain.hpp>
 
 #include <cstdio>
+#include <cstring>
 #include <initializer_list>
 #include <vector>
 
@@ -29,10 +30,14 @@ MMRESULT close_output(HMIDIOUT h)
   const auto n = closes++;
   return n < close_results.size() ? close_results[n] : MMSYSERR_NOERROR;
 }
+MMRESULT unprepare_result{MMSYSERR_NOERROR};
+bool reset_returns_buffers{};
 MMRESULT reset_output(HMIDIOUT h)
 {
   wrong_handle |= h != handle();
   ++resets;
+  if (reset_returns_buffers)
+    unprepare_result = MMSYSERR_NOERROR;
   return MMSYSERR_NOERROR;
 }
 
@@ -46,10 +51,17 @@ MMRESULT prepare(HMIDIOUT, MIDIHDR*, UINT)
 }
 MMRESULT unprepare(HMIDIOUT, MIDIHDR*, UINT)
 {
+  if (unprepare_result != MMSYSERR_NOERROR)
+    return unprepare_result;
   --prepared;
   return MMSYSERR_NOERROR;
 }
-MMRESULT long_msg(HMIDIOUT, MIDIHDR*, UINT) { return long_msg_result; }
+MIDIHDR* queued{};
+MMRESULT long_msg(HMIDIOUT, MIDIHDR* h, UINT)
+{
+  queued = h;
+  return long_msg_result;
+}
 
 void script(std::initializer_list<MMRESULT> results)
 {
@@ -179,7 +191,7 @@ int main()
   check(closes == 2 && resets == 1, "destructor gives up after one retry");
   check(warnings == 1, "a close failure in the destructor is not silent");
 
-  // The header of a sysex is on the stack: it never stays prepared.
+  // The header of a sysex does not stay prepared.
   script({});
   {
     midi_out_winmm sender{{}, {}};
@@ -192,6 +204,48 @@ int main()
           "sysex failure is reported");
     check(prepared == 0, "header unprepared after a failed sysex");
   }
+
+  // The driver keeps the message: the send ends, what it uses stays valid.
+  const unsigned char sysex[]{0xF0, 0x7D, 0x01, 0xF7};
+  const auto intact = [&] {
+    return queued && queued->dwBufferLength == sizeof(sysex)
+           && std::memcmp(queued->lpData, sysex, sizeof(sysex)) == 0;
+  };
+  script({MIDIERR_STILLPLAYING});
+  prepared = 0;
+  long_msg_result = MMSYSERR_NOERROR;
+  {
+    midi_out_winmm stuck{{}, {}};
+    check(stuck.do_open(0) == ok, "open");
+    unprepare_result = MIDIERR_STILLPLAYING;
+    check(stuck.send_message(sysex, sizeof(sysex)) == std::errc::timed_out, "stuck sysex times out");
+    check(intact(), "stuck sysex stays valid");
+    check(stuck.send_message(sysex, sizeof(sysex)) == std::errc::device_or_resource_busy,
+          "no other sysex while one is stuck");
+    check(prepared == 1, "only one sysex is held");
+    unprepare_result = MMSYSERR_NOERROR;
+    check(stuck.send_message(sysex, sizeof(sysex)) == ok, "sysex once the driver has caught up");
+    check(prepared == 0, "the late sysex is released");
+
+    // The device disappears while it sends.
+    unprepare_result = MMSYSERR_NODRIVER;
+    check(stuck.send_message(sysex, sizeof(sysex)) == from_mmerr(MMSYSERR_NODRIVER),
+          "sysex that cannot be released is reported");
+    check(intact(), "sysex that cannot be released stays valid");
+    reset_returns_buffers = true;
+  }
+  check(closes == 2 && resets == 1 && prepared == 0, "the reset of a busy close releases it");
+  reset_returns_buffers = false;
+
+  // Nothing helps: what the driver may still read outlives the port.
+  script({MIDIERR_STILLPLAYING, MIDIERR_STILLPLAYING});
+  {
+    midi_out_winmm stuck{{}, {}};
+    check(stuck.do_open(0) == ok, "open");
+    unprepare_result = MMSYSERR_NODRIVER;
+    check(stuck.send_message(sysex, sizeof(sysex)) != ok, "sysex failure is reported");
+  }
+  check(intact(), "the sysex is left to a driver that does not close");
 
   check(!wrong_handle, "only the owned handle is closed or reset");
   if (failures == 0)
