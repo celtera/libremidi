@@ -126,6 +126,46 @@ void passive_and_listings()
         && partial.front().port == 2);
 }
 
+void transport_filter()
+{
+  inputs.devices = outputs.devices = {{L"Keys"}};
+  unsigned notified{};
+  bool registered{};
+  const auto make_observer = [&](bool hardware, bool software, bool manual) {
+    observer_configuration conf{
+        .input_added = [&](const auto&) { ++notified; },
+        .output_added = [&](const auto&) { ++notified; }};
+    conf.track_hardware = hardware;
+    conf.track_virtual = software;
+    winmm_observer_configuration api;
+    api.poll_period = 2ms;
+    if (manual)
+      api.manual_poll = [&](auto&) { registered = true; };
+    return make<observer_winmm>(std::move(conf), std::move(api));
+  };
+
+  // WinMM ports are hardware: an observer of software ports has none to list,
+  // and neither scans, starts a worker nor registers a poll callback.
+  inputs.counts = outputs.counts = 0;
+  for (bool manual : {false, true})
+  {
+    const auto software = make_observer(false, true, manual);
+    const observer_api* impl = software.get();
+    CHECK(typeid(*impl) == typeid(observer_winmm));
+    std::this_thread::sleep_for(20ms);
+    CHECK(software->get_input_ports().empty() && software->get_output_ports().empty());
+  }
+  CHECK(inputs.counts == 0 && outputs.counts == 0);
+  CHECK(notified == 0 && !registered);
+
+  const auto hardware = make_observer(true, false, true);
+  CHECK(notified == 2 && registered);
+  const auto in = hardware->get_input_ports();
+  const auto out = hardware->get_output_ports();
+  CHECK(in.size() == 1 && in[0].type == transport_type::hardware);
+  CHECK(out.size() == 1 && out[0].type == transport_type::hardware);
+}
+
 void directional_notifications()
 {
   std::function<void()> poll;
@@ -269,6 +309,7 @@ void openings(direction& d, auto& backend)
 int main()
 {
   passive_and_listings();
+  transport_filter();
   directional_notifications();
   libremidi::midi_in_winmm in{{.on_error = [](auto&&...) {}}, {}};
   libremidi::midi_out_winmm out{{.on_error = [](auto&&...) {}}, {}};
