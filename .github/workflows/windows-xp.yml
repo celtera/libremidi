@@ -20,18 +20,28 @@ jobs:
   winmm:
     name: Windows XP x86 (WinMM)
     runs-on: ubuntu-24.04
+    env:
+      TOOLCHAIN_URL: https://github.com/mon/llvm-mingw-xp/releases/download/llvm-mingw-xp-23.1.5/llvm-mingw-xp-23.1.5-msvcrt-ubuntu-22.04-x86_64.tar.xz
+      TOOLCHAIN_SHA256: 26397945aa07e920e08b0390583770d0ae6aee3011a8bc5d74ea0a9d087d440f
     steps:
       - uses: actions/checkout@v7
 
+      # Keeps the job independent of the availability of the release asset.
+      - uses: actions/cache@v6
+        with:
+          path: llvm-mingw-xp.tar.xz
+          key: llvm-mingw-xp-${{ env.TOOLCHAIN_SHA256 }}
+
       - name: Install LLVM-MinGW-XP
-        working-directory: ${{ runner.temp }}
         run: |
-          release=llvm-mingw-xp-23.1.5
-          archive=$release-msvcrt-ubuntu-22.04-x86_64.tar.xz
-          curl -fsSL --retry 5 --retry-delay 5 --retry-all-errors "https://github.com/mon/llvm-mingw-xp/releases/download/$release/$archive" -o "$archive"
-          echo "26397945aa07e920e08b0390583770d0ae6aee3011a8bc5d74ea0a9d087d440f  $archive" | sha256sum --check
-          mkdir llvm-mingw-xp
-          tar -xJf "$archive" --strip-components=1 -C llvm-mingw-xp
+          archive=llvm-mingw-xp.tar.xz
+          if [ ! -f "$archive" ]; then
+            curl -fsSL --retry 5 --retry-delay 5 --retry-all-errors "$TOOLCHAIN_URL" -o "$archive"
+          fi
+          # A restored archive is verified like a downloaded one.
+          echo "$TOOLCHAIN_SHA256  $archive" | sha256sum --check
+          mkdir "$RUNNER_TEMP/llvm-mingw-xp"
+          tar -xJf "$archive" --strip-components=1 -C "$RUNNER_TEMP/llvm-mingw-xp"
           echo "$RUNNER_TEMP/llvm-mingw-xp/bin" >> "$GITHUB_PATH"
 
       - name: Cross-compile WinMM and link midiprobe and echo
