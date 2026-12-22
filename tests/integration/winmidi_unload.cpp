@@ -23,11 +23,19 @@ int main(int argc, char** argv)
       std::fprintf(stderr, "plug-in failed in cycle %d\n", cycle);
       return 1;
     }
-    if (!FreeLibrary(plugin) || GetModuleHandleA(argv[1]))
+    // The module stays while it has work on a thread pool thread.
+    bool unloaded = FreeLibrary(plugin);
+    for (int i = 0; unloaded && GetModuleHandleA(argv[1]); ++i)
+    {
+      unloaded = i < 100;
+      Sleep(50);
+    }
+    if (!unloaded)
     {
       std::fprintf(stderr, "plug-in not unloaded in cycle %d\n", cycle);
       return 1;
     }
+    Sleep(400); // Anything the module left running crashes now.
   }
   std::puts("PASS: three load/unload cycles with libremidi objects left to static destruction");
   return 0;

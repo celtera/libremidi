@@ -237,6 +237,40 @@ inline void receive_event(const winrt::Windows::Devices::Midi2::MidiMessageRecei
   receive(std::span<const uint32_t>{words, count}, args.Timestamp());
 }
 
+// Deletes the object that contains it from a thread pool thread. The work is
+// allocated with the object, so that asking for it cannot fail.
+template <typename T>
+class deferred_deletion
+{
+  T* object;
+  PTP_WORK work{};
+  HMODULE module{};
+
+  static void CALLBACK run(PTP_CALLBACK_INSTANCE instance, void* p, PTP_WORK)
+  {
+    const auto self = static_cast<deferred_deletion*>(p);
+    if (self->module) FreeLibraryWhenCallbackReturns(instance, self->module);
+    delete self->object; // and *self with it
+  }
+
+public:
+  explicit deferred_deletion(T* o)
+      : object{o}, work{CreateThreadpoolWork(run, this, nullptr)}
+  {
+    if (!work) winrt::throw_last_error();
+  }
+  deferred_deletion(const deferred_deletion&) = delete;
+  ~deferred_deletion() { CloseThreadpoolWork(work); }
+
+  void submit() noexcept
+  {
+    // The host may unload the module that embeds libremidi before this runs.
+    GetModuleHandleExW(
+        GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, reinterpret_cast<LPCWSTR>(&run), &module);
+    SubmitThreadpoolWork(work);
+  }
+};
+
 class ordinary_connection;
 using endpoint_pool = connection_pool<std::pair<winrt::guid, winrt::hstring>, ordinary_connection>;
 
@@ -244,7 +278,8 @@ class ordinary_connection
 {
   endpoint_pool::reservation reservation; // destroyed last, after disconnect and COM releases
   MidiSession session;
-  PTP_WORK retire{};
+  friend class deferred_deletion<ordinary_connection>;
+  deferred_deletion<ordinary_connection> retire{this};
   winrt::event_token token{};
   struct receivers : endpoint_receivers<port_receiver>
   {
@@ -298,10 +333,6 @@ class ordinary_connection
       endpoint_pool::reservation ticket, const MidiSession& s, std::shared_ptr<receivers> r)
       : reservation{std::move(ticket)}, session{s}, inputs{std::move(r)}
   {
-    retire = CreateThreadpoolWork([](PTP_CALLBACK_INSTANCE, void* p, PTP_WORK) {
-      delete static_cast<ordinary_connection*>(p);
-    }, this, nullptr);
-    if (!retire) winrt::throw_last_error();
   }
 
   ~ordinary_connection()
@@ -316,7 +347,6 @@ class ordinary_connection
       if (lost.value) endpoint.EndpointDeviceDisconnected(lost);
       session.DisconnectEndpointConnection(endpoint.ConnectionId());
     }
-    CloseThreadpoolWork(retire);
   }
 
 public:
@@ -332,12 +362,13 @@ public:
   std::shared_ptr<ordinary_connection> replacement;
 
   // A connection that lost its device, or that was disconnected underneath,
-  // is closed and unknown to its session: nothing reopens it.
+  // is closed and unknown to its session: nothing reopens it. Either one is
+  // enough: the SDK does the two one after the other.
   bool usable() const noexcept
   {
     try
     {
-      return endpoint.IsOpen() || session.Connections().HasKey(endpoint.ConnectionId());
+      return endpoint.IsOpen() && session.Connections().HasKey(endpoint.ConnectionId());
     }
     catch (...) { return false; }
   }
@@ -366,7 +397,7 @@ public:
           new ordinary_connection{std::move(ticket), session, std::move(receiving)},
           [](ordinary_connection* p) {
             // Disconnect may join the SDK receive thread. Never join it from its own callback.
-            if (receive_scope::inside) SubmitThreadpoolWork(p->retire);
+            if (receive_scope::inside) p->retire.submit();
             else delete p;
           }};
       // Auto-reconnect is only asked for its notification: without it a

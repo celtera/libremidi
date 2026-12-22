@@ -7,6 +7,14 @@
 
 namespace w = libremidi::winmidi;
 
+// As the last connection to an endpoint, when it is closed from a receive
+// callback: its destruction is still to come when the host unloads the module.
+struct closed_from_callback
+{
+  w::deferred_deletion<closed_from_callback> retire{this};
+  ~closed_from_callback() { Sleep(200); }
+};
+
 // Destroyed when the module is unloaded, from DllMain.
 static std::unique_ptr<w::midi_in_impl> left_open;
 
@@ -17,6 +25,7 @@ try
     w::midi_in_impl in{libremidi::ump_input_configuration{}, w::input_configuration{}};
     w::midi_out_impl out{libremidi::output_configuration{}, w::output_configuration{}};
   }
+  (new closed_from_callback)->retire.submit();
   left_open = std::make_unique<w::midi_in_impl>(
       libremidi::ump_input_configuration{}, w::input_configuration{});
   return 0;
