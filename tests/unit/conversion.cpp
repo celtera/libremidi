@@ -702,3 +702,68 @@ TEST_CASE("A MIDI 2 note off keeps its scaled velocity in MIDI 1", "[midi_conver
     CHECK(libremidi::as_midi1::note_off(u).velocity == v1);
   }
 }
+
+// MIDI 1 devices, notably with running status, release notes with a note on of
+// velocity 0. It must not become an audible note on in MIDI 2 (M2-104-UM,
+// D.3.1), nor come back to MIDI 1 as a note on.
+TEST_CASE("A MIDI 1 note on of velocity 0 is a note off in MIDI 2", "[midi_conversion][velocity]")
+{
+  const uint8_t release[3]{0x92, 60, 0};
+  const auto expected = midi2_note(false, 2, 60, 0x8000);
+  const auto check = [&](const libremidi::ump& u) {
+    CHECK(u.data[0] == expected.data[0]);
+    CHECK(u.data[1] == expected.data[1]);
+    CHECK(to_midi1(u) == std::vector<uint8_t>{0x82, 60, 64});
+  };
+
+  SECTION("ump_from_midi1")
+  {
+    check(libremidi::ump_from_midi1(libremidi::message{{0x92, 60, 0}, 0}));
+  }
+
+  SECTION("a MIDI 1 channel voice UMP upgraded by the input decoder")
+  {
+    libremidi::ump in;
+    in.data[0] = 0x20923C00;
+    libremidi::ump out;
+    REQUIRE(cmidi2_ump_upgrade_midi1_channel_voice_to_midi2(in.data, out.data));
+    check(out);
+  }
+
+  SECTION("midi1_to_midi2")
+  {
+    for (auto mode :
+         {libremidi::controller_translation::raw, libremidi::controller_translation::semantic})
+    {
+      libremidi::midi1_to_midi2 conv{mode};
+      int packets = 0;
+      auto err = conv.convert_packets(release, 3, 0, [&](const libremidi::ump& u) {
+        ++packets;
+        check(u);
+      });
+      REQUIRE(err == stdx::error{});
+      CHECK(packets == 1);
+    }
+  }
+
+  SECTION("cmidi2_convert_midi1_to_ump")
+  {
+    uint8_t in[3]{0x92, 60, 0};
+    libremidi::ump out;
+    cmidi2_midi_conversion_context context;
+    cmidi2_midi_conversion_context_initialize(&context);
+    context.midi1 = in;
+    context.midi1_num_bytes = 3;
+    context.ump = out.data;
+    context.ump_num_bytes = 8;
+    context.skip_delta_time = true;
+    REQUIRE(cmidi2_convert_midi1_to_ump(&context) == CMIDI2_CONVERSION_RESULT_OK);
+    check(out);
+  }
+
+  SECTION("other velocities stay note ons")
+  {
+    CHECK(to_midi1(libremidi::ump_from_midi1(libremidi::message{{0x92, 60, 1}, 0}))
+          == std::vector<uint8_t>{0x92, 60, 1});
+  }
+}
