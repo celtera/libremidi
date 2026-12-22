@@ -129,6 +129,8 @@ public:
       result = midiOutLongMsg(this->outHandle, &sysex, sizeof(MIDIHDR));
       if (result != MMSYSERR_NOERROR)
       {
+        // The driver did not queue the buffer, but it is still prepared.
+        midiOutUnprepareHeader(this->outHandle, &sysex, sizeof(MIDIHDR));
         libremidi_handle_error(configuration, "error sending sysex message.");
         return from_mmerr(result);
       }

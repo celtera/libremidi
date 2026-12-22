@@ -36,6 +36,21 @@ MMRESULT reset_output(HMIDIOUT h)
   return MMSYSERR_NOERROR;
 }
 
+// Headers prepared and not yet unprepared, and the result of midiOutLongMsg.
+int prepared{};
+MMRESULT long_msg_result{MMSYSERR_NOERROR};
+MMRESULT prepare(HMIDIOUT, MIDIHDR*, UINT)
+{
+  ++prepared;
+  return MMSYSERR_NOERROR;
+}
+MMRESULT unprepare(HMIDIOUT, MIDIHDR*, UINT)
+{
+  --prepared;
+  return MMSYSERR_NOERROR;
+}
+MMRESULT long_msg(HMIDIOUT, MIDIHDR*, UINT) { return long_msg_result; }
+
 void script(std::initializer_list<MMRESULT> results)
 {
   opens = closes = resets = warnings = 0;
@@ -57,11 +72,17 @@ void check(bool ok, const char* what)
 #define midiOutOpen open_output
 #define midiOutClose close_output
 #define midiOutReset reset_output
+#define midiOutPrepareHeader prepare
+#define midiOutUnprepareHeader unprepare
+#define midiOutLongMsg long_msg
 #define midiOutGetNumDevs() 0u
 #include <libremidi/backends/winmm/midi_out.hpp>
 #undef midiOutOpen
 #undef midiOutClose
 #undef midiOutReset
+#undef midiOutPrepareHeader
+#undef midiOutUnprepareHeader
+#undef midiOutLongMsg
 #undef midiOutGetNumDevs
 
 int main()
@@ -157,6 +178,20 @@ int main()
   }
   check(closes == 2 && resets == 1, "destructor gives up after one retry");
   check(warnings == 1, "a close failure in the destructor is not silent");
+
+  // The header of a sysex is on the stack: it never stays prepared.
+  script({});
+  {
+    midi_out_winmm sender{{}, {}};
+    const unsigned char sysex[]{0xF0, 0x7D, 0xF7};
+    check(sender.do_open(0) == ok, "open");
+    check(sender.send_message(sysex, sizeof(sysex)) == ok, "sysex is sent");
+    check(prepared == 0, "header unprepared after a sysex");
+    long_msg_result = MIDIERR_NOTREADY;
+    check(sender.send_message(sysex, sizeof(sysex)) == from_mmerr(MIDIERR_NOTREADY),
+          "sysex failure is reported");
+    check(prepared == 0, "header unprepared after a failed sysex");
+  }
 
   check(!wrong_handle, "only the owned handle is closed or reset");
   if (failures == 0)
