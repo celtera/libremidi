@@ -153,6 +153,12 @@ target_link_libraries(winmidi_pool_test PRIVATE libremidi)
 add_test(NAME winmidi_pool_test COMMAND winmidi_pool_test)
 set_tests_properties(winmidi_pool_test PROPERTIES TIMEOUT 60)
 
+if(LIBREMIDI_HAS_JACK)
+  add_executable(jack_queue_test tests/unit/jack_queue.cpp)
+  target_link_libraries(jack_queue_test PRIVATE libremidi Catch2::Catch2WithMain)
+  add_test(NAME jack_queue_test COMMAND jack_queue_test)
+endif()
+
 add_executable(winmidi_groups_test tests/unit/winmidi_groups.cpp)
 target_link_libraries(winmidi_groups_test PRIVATE libremidi)
 add_test(NAME winmidi_groups_test COMMAND winmidi_groups_test)
@@ -185,7 +191,7 @@ if(LIBREMIDI_HAS_PIPEWIRE)
   foreach(_pwtest pipewire_midi_burst pipewire_context_sync pipewire_context_reconnect pipewire_context_subscriptions
                   pipewire_context_error_scope pipewire_context_shared_teardown
                   pipewire_midi_port_lifecycle pipewire_context_object_errors
-                  pipewire_midi_unreadable_buffer pipewire_lost_connection)
+                  pipewire_midi_unreadable_buffer pipewire_lost_connection pipewire_output_queue)
     add_executable(${_pwtest}_test tests/integration/${_pwtest}.cpp)
     target_link_libraries(${_pwtest}_test PRIVATE libremidi)
     add_test(NAME ${_pwtest}_test COMMAND ${_pwtest}_test)

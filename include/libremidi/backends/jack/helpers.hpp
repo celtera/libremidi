@@ -321,13 +321,26 @@ public:
       jack.ringbuffer.free(ringbuffer);
   }
 
+  // Waits for the process callback to make space, but not forever: it does not run when the
+  // client is not active, nor while it is itself the caller.
   stdx::error write(const unsigned char* data, int64_t sz) const noexcept
   {
     if (static_cast<std::size_t>(sz + size_sz) > ringbuffer_space)
       return std::errc::no_buffer_space;
 
-    while (jack.ringbuffer.write_space(ringbuffer) < sz + size_sz)
-      std::this_thread::yield();
+    if (jack.ringbuffer.write_space(ringbuffer) < sz + size_sz)
+    {
+      if (reader.load() == std::this_thread::get_id())
+        return std::errc::no_buffer_space;
+
+      const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(1);
+      while (jack.ringbuffer.write_space(ringbuffer) < sz + size_sz)
+      {
+        if (std::chrono::steady_clock::now() >= deadline)
+          return std::errc::no_buffer_space;
+        std::this_thread::yield();
+      }
+    }
 
     jack.ringbuffer.write(ringbuffer, reinterpret_cast<char*>(&sz), size_sz);
     jack.ringbuffer.write(ringbuffer, reinterpret_cast<const char*>(data), sz);
@@ -335,8 +348,16 @@ public:
     return stdx::error{};
   }
 
+  // Only when the process callback cannot run read() anymore.
+  void clear() const noexcept
+  {
+    if (ringbuffer)
+      jack.ringbuffer.read_advance(ringbuffer, jack.ringbuffer.read_space(ringbuffer));
+  }
+
   void read(void* jack_events) const noexcept
   {
+    reader.store(std::this_thread::get_id());
     int32_t sz;
     while (jack.ringbuffer.peek(ringbuffer, reinterpret_cast<char*>(&sz), size_sz) == size_sz
            && jack.ringbuffer.read_space(ringbuffer) >= size_sz + sz)
@@ -367,6 +388,7 @@ public:
   const libjack& jack = libjack::instance();
   jack_ringbuffer_t* ringbuffer{};
   std::size_t ringbuffer_space{}; // actual writable size, usually 1 less than ringbuffer
+  mutable std::atomic<std::thread::id> reader{};
 };
 
 struct jack_midi1
