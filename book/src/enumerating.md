@@ -30,14 +30,21 @@ The groups come from the endpoint's function blocks once discovery has finished 
 the blocks it declared have been read; until then, and for devices without function
 blocks, they come from its USB group terminal blocks. A device with only inactive function
 blocks currently has no ports. An endpoint that describes no block at all has one input
-and one output, on group 0.
+and one output, on group 0, once discovery has finished.
+
+This is not always what the MIDI 1 ports of Windows show for the same device: when some of
+the declared function blocks never arrive, Windows only makes ports for those it read,
+while libremidi keeps all the groups of the terminal blocks.
 
 Three things changed from older versions:
 
 - `port` is the group index, not a block number, and `client` is no longer 0. Discard
   saved identifiers and enumerate again: a full old `port_information` (`client == 0`)
   does not open, and an old integer saved on its own cannot be distinguished from a group
-  index. Do not convert it by subtracting one.
+  index. Do not convert it by subtracting one. `optimistic_serialized_port_lookup` and
+  `find_closest_port` of `<libremidi/port_comparison.hpp>` recognise such an old
+  `port_information` and look for the endpoint and the block name instead. When several
+  groups share both, the first function returns them all, lowest group first.
 - A group input no longer receives the endpoint-wide Utility and Stream messages
   (discovery, function block notifications, jitter-reduction timestamps), which have no
   group.
