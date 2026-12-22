@@ -3,9 +3,11 @@
 #include <libremidi/backends/keyboard/config.hpp>
 #include <libremidi/libremidi.hpp>
 
+#include <algorithm>
 #include <chrono>
 #include <mutex>
 #include <thread>
+#include <vector>
 
 #if defined(LIBREMIDI_JACK)
   #include <libremidi/backends/jack/config.hpp>
@@ -20,6 +22,30 @@ static_assert(requires(libremidi::input_api_configuration& config) {
 });
 #endif
 
+namespace
+{
+// The default API is the first choice, but it cannot always be used: ALSA
+// without /dev/snd/seq for instance. The next available one is then expected.
+libremidi::API expected_api(libremidi::API wanted, const std::vector<libremidi::API>& available)
+{
+  if (available.empty())
+    SKIP("No MIDI API is available on this machine");
+  if (std::find(available.begin(), available.end(), wanted) != available.end())
+    return wanted;
+  return available.front();
+}
+
+libremidi::API expected_midi1_api()
+{
+  return expected_api(libremidi::midi1::default_api(), libremidi::available_apis());
+}
+
+libremidi::API expected_midi2_api()
+{
+  return expected_api(libremidi::midi2::default_api(), libremidi::available_ump_apis());
+}
+}
+
 TEST_CASE("creation", "[midi_in]")
 {
 #if defined(LIBREMIDI_CI)
@@ -31,7 +57,7 @@ TEST_CASE("creation", "[midi_in]")
     libremidi::midi_in in(libremidi::input_configuration{.on_message = [](auto) { }});
     THEN("created with the default MIDI 1 api for the platform")
     {
-      REQUIRE(in.get_current_api() == libremidi::midi1::default_api());
+      REQUIRE(in.get_current_api() == expected_midi1_api());
     }
   }
 
@@ -41,7 +67,7 @@ TEST_CASE("creation", "[midi_in]")
     libremidi::midi_in in(conf);
     THEN("created with the default MIDI 2 api for the platform")
     {
-      REQUIRE(in.get_current_api() == libremidi::midi2::default_api());
+      REQUIRE(in.get_current_api() == expected_midi2_api());
     }
   }
 
@@ -51,7 +77,7 @@ TEST_CASE("creation", "[midi_in]")
         libremidi::input_configuration{.on_message = [](auto) { }}, libremidi::API::UNSPECIFIED);
     THEN("created with the default api")
     {
-      REQUIRE(in.get_current_api() == libremidi::midi1::default_api());
+      REQUIRE(in.get_current_api() == expected_midi1_api());
     }
   }
 
@@ -62,7 +88,7 @@ TEST_CASE("creation", "[midi_in]")
         libremidi::input_api_configuration{});
     THEN("created with defaultapi")
     {
-      REQUIRE(in.get_current_api() == libremidi::midi1::default_api());
+      REQUIRE(in.get_current_api() == expected_midi1_api());
     }
   }
   GIVEN("A midi input with an explicit API")
