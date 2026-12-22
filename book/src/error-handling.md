@@ -20,6 +20,11 @@ emitted. The `midi_out` object gives the port up in any case, and can open
 another one. The driver may however keep the device open: opening the same port
 again can then fail with `MMSYSERR_ALLOCATED` until the process exits.
 
+`midi_in::close_port()` does the same when the driver still refuses to close
+after 50 ms: the error is returned with a warning, the `midi_in` can open
+another port, and nothing more is received from the device. The few buffers that
+the driver may still be using are leaked on purpose.
+
 ## Error callbacks
 
 It is also possible to set a callback function which will be invoked upon error, for the `midi_in`, `observer` `midi_out` classes.
