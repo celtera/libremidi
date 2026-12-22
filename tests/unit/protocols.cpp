@@ -1453,3 +1453,58 @@ TEST_CASE("MPE channel sharing", "[mpe]")
     REQUIRE(proc.send_note_on(mpe::zone_type::lower, 60, 100) != ch);
   }
 }
+
+TEST_CASE("MPE truncated messages are ignored", "[mpe]")
+{
+  using mpe = libremidi::mpe_protocol;
+
+  std::vector<mpe::event_variant> events;
+  libremidi::mpe_processor proc{{
+      .midi_out = [](libremidi::message&&) {},
+      .on_event = [&](const auto& v) { events.push_back(v); },
+      .lower_zone = {mpe::zone_type::lower, 1, 7, 2, 48},
+  }};
+
+  proc.on_midi(libremidi::message{});
+  for (int type = 0x80; type < 0xF0; type += 0x10)
+  {
+    for (int channel : {0, 1}) // Manager, member
+    {
+      const auto status = static_cast<unsigned char>(type | channel);
+      proc.on_midi(libremidi::message{status});
+      if (type != 0xC0 && type != 0xD0)
+        proc.on_midi(libremidi::message{status, 74});
+    }
+  }
+  REQUIRE(events.empty());
+  REQUIRE(proc.note_count == 0);
+
+  // Two bytes are enough for these
+  proc.on_midi(libremidi::message{0xC0, 5});
+  proc.on_midi(libremidi::message{0xD1, 80});
+  REQUIRE(events.size() == 2);
+}
+
+TEST_CASE("MPE RPN null", "[mpe]")
+{
+  using mpe = libremidi::mpe_protocol;
+
+  const auto msgs = mpe::make_rpn_null(2);
+  REQUIRE(msgs.size() == 2);
+  REQUIRE(msgs[0][0] == 0xB1);
+  REQUIRE(msgs[0][1] == 101);
+  REQUIRE(msgs[0][2] == 0x7F);
+  REQUIRE(msgs[1][0] == 0xB1);
+  REQUIRE(msgs[1][1] == 100);
+  REQUIRE(msgs[1][2] == 0x7F);
+
+  std::vector<libremidi::message> sent;
+  libremidi::mpe_processor proc{{
+      .midi_out = [&](libremidi::message&& m) { sent.push_back(std::move(m)); },
+      .on_event = [](auto&&) {},
+  }};
+  proc.set_pitch_bend_sensitivity(2, 24);
+  REQUIRE(sent.size() == 6);
+  REQUIRE(sent[4].bytes == msgs[0].bytes);
+  REQUIRE(sent[5].bytes == msgs[1].bytes);
+}

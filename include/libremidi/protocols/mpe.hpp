@@ -185,19 +185,14 @@ struct mpe_protocol
   }
 
   // RPN Null: closes the current RPN parameter selection
-  static libremidi::message make_rpn_null(uint8_t channel)
+  // Returns 2 CC messages.
+  static std::vector<libremidi::message> make_rpn_null(uint8_t channel)
   {
-    // Two CC messages packed: send CC101=0x7F then CC100=0x7F
-    // But we can only return one message; return a helper that sends both.
-    // Actually, to keep API simple, just return the first one.
-    // The caller should send both. Let's return a vector instead.
-    // No - for consistency with the pattern, let's provide a pair.
-    return libremidi::channel_events::control_change(channel, 101, 0x7F);
-  }
-
-  static libremidi::message make_rpn_null_lsb(uint8_t channel)
-  {
-    return libremidi::channel_events::control_change(channel, 100, 0x7F);
+    using ce = libremidi::channel_events;
+    return {
+        ce::control_change(channel, 101, 0x7F), // RPN MSB
+        ce::control_change(channel, 100, 0x7F), // RPN LSB
+    };
   }
 
   // Convenience wrappers for per-note expression messages
@@ -382,13 +377,9 @@ struct mpe_processor : libremidi::error_handler
           configuration.midi_out(std::move(msg));
 
       // Send RPN null on all affected channels
-      configuration.midi_out(mpe_protocol::make_rpn_null(z.manager_channel));
-      configuration.midi_out(mpe_protocol::make_rpn_null_lsb(z.manager_channel));
+      send_rpn_null(z.manager_channel);
       for (uint8_t ch = first; ch <= last; ++ch)
-      {
-        configuration.midi_out(mpe_protocol::make_rpn_null(ch));
-        configuration.midi_out(mpe_protocol::make_rpn_null_lsb(ch));
-      }
+        send_rpn_null(ch);
     }
   }
 
@@ -398,8 +389,7 @@ struct mpe_processor : libremidi::error_handler
   {
     for (auto& msg : mpe_protocol::make_pitch_bend_sensitivity(channel, semitones, cents))
       configuration.midi_out(std::move(msg));
-    configuration.midi_out(mpe_protocol::make_rpn_null(channel));
-    configuration.midi_out(mpe_protocol::make_rpn_null_lsb(channel));
+    send_rpn_null(channel);
   }
 
   // Allocate a member channel and send Note On.
@@ -487,10 +477,19 @@ struct mpe_processor : libremidi::error_handler
 
   void on_midi(const libremidi::message& message)
   {
+    if (message.empty())
+      return;
+
     auto type = message.get_message_type();
     uint8_t ch = message.get_channel();
 
     if (ch == 0) // System messages: not MPE-relevant
+      return;
+
+    // Ignore truncated messages
+    const bool one_data_byte = type == libremidi::message_type::PROGRAM_CHANGE
+                               || type == libremidi::message_type::AFTERTOUCH;
+    if (message.size() < (one_data_byte ? 2u : 3u))
       return;
 
     // CCs on Ch1/Ch16 must always be processed for MCM detection,
@@ -585,6 +584,12 @@ struct mpe_processor : libremidi::error_handler
   }
 
 private:
+  void send_rpn_null(uint8_t channel)
+  {
+    for (auto& msg : mpe_protocol::make_rpn_null(channel))
+      configuration.midi_out(std::move(msg));
+  }
+
   mpe_protocol::zone_config& get_zone(mpe_protocol::zone_type zone)
   {
     return zone == mpe_protocol::zone_type::lower ? lower_zone : upper_zone;
