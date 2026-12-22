@@ -80,7 +80,7 @@ that carry the MIDI 2 flag, and Universal MIDI Packets go through them unchanged
   `JACK_UMP` observer only knows about them.
 
 ### Automatic selection
-When no API is asked for, `midi_in` and `midi_out` use the first available back-end whose client
+When no API is asked for, `midi_in`, `midi_out` and `observer` use the first available back-end whose client
 opens: for instance PipeWire when the JACK library is installed but no JACK server runs.
 `on_error` is called for each one that was tried and did not open, even if a later one works.
 When none does, the object stays on the first that failed, and its methods return errors.

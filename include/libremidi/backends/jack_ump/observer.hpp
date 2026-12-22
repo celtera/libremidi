@@ -206,6 +206,11 @@ public:
 
   libremidi::API get_current_api() const noexcept override { return libremidi::API::JACK_UMP; }
 
+  stdx::error is_client_open() const noexcept override
+  {
+    return this->client ? stdx::error{} : stdx::error{std::errc::not_connected};
+  }
+
   std::vector<libremidi::input_port> get_input_ports() const noexcept override
   {
     return get_ports<true, libremidi::API::JACK_UMP>(

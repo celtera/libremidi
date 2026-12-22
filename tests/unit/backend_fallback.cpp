@@ -1,5 +1,6 @@
 #include "../include_catch.hpp"
 
+#include <libremidi/backends.hpp>
 #include <libremidi/detail/backend_selection.hpp>
 
 #include <algorithm>
@@ -83,3 +84,24 @@ TEST_CASE("raw I/O is selected when nothing else is available", "[selection]")
   REQUIRE(res);
   CHECK(res->api == API::RAW_IO);
 }
+
+#if defined(LIBREMIDI_JACK)
+TEST_CASE("an observer tells whether its client opened", "[selection][jack]")
+{
+  const auto& jack = libremidi::libjack::instance();
+  if (!jack.available)
+    SKIP("The JACK library is not available");
+
+  // Nothing is assumed about the presence of a server
+  jack_status_t status{};
+  jack_client_t* client = jack.client_open("libremidi-test", JackNoStartServer, &status);
+  const bool server = client != nullptr;
+  if (client)
+    jack.client_close(client);
+
+  libremidi::observer_jack midi1{{}, {}};
+  CHECK((midi1.is_client_open() == stdx::error{}) == server);
+  libremidi::jack_ump::observer_jack midi2{{}, {}};
+  CHECK((midi2.is_client_open() == stdx::error{}) == server);
+}
+#endif

@@ -3,6 +3,7 @@
 #endif
 
 #include <libremidi/backends.hpp>
+#include <libremidi/detail/backend_selection.hpp>
 #include <libremidi/detail/midi_api.hpp>
 
 #include <utility>
@@ -12,29 +13,18 @@ NAMESPACE_LIBREMIDI
 
 LIBREMIDI_STATIC_INLINE_IMPLEMENTATION std::unique_ptr<observer_api> make_observer(const auto& base_conf)
 {
-  for (const auto& api : available_apis())
-  {
-    try
-    {
-      if (auto impl = make_observer(base_conf, observer_configuration_for(api)))
-        return impl;
-    }
-    catch (const std::exception& e)
-    {
-    }
-  }
+  // As for inputs and outputs, so that they use the ports that the observer lists
+  const auto create = [&](libremidi::API api) {
+    return make_observer(base_conf, observer_configuration_for(api));
+  };
 
-  for (const auto& api : available_ump_apis())
-  {
-    try
-    {
-      if (auto impl = make_observer(base_conf, observer_configuration_for(api)))
-        return impl;
-    }
-    catch (const std::exception& e)
-    {
-    }
-  }
+  std::unique_ptr<observer_api> failed;
+  if (auto impl = select_backend(available_apis(), failed, create))
+    return impl;
+  if (auto impl = select_backend(available_ump_apis(), failed, create))
+    return impl;
+  if (failed)
+    return failed;
 
   return std::make_unique<observer_dummy>(observer_configuration{}, dummy_configuration{});
 }
