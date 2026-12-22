@@ -4,8 +4,10 @@
 #include <libremidi/libremidi.hpp>
 
 #include <chrono>
+#include <functional>
 #include <mutex>
 #include <thread>
+#include <vector>
 
 #if defined(LIBREMIDI_JACK)
   #include <libremidi/backends/jack/config.hpp>
@@ -154,3 +156,73 @@ TEST_CASE("poly aftertouch", "[midi_in]")
   }
 #endif
 }
+
+#if defined(LIBREMIDI_ALSA)
+  #include <libremidi/backends/alsa_seq/config.hpp>
+  #include <libremidi/backends/linux/alsa.hpp>
+
+TEST_CASE("alsa sequencer input polled by the application", "[midi_in]")
+{
+  #if defined(LIBREMIDI_CI)
+  SKIP("GH runners do not have MIDI support");
+  #endif
+
+  const auto& snd = libremidi::libasound::instance();
+  if (!snd.available || !snd.seq.available)
+    SKIP("libasound is not available");
+
+  snd_seq_t* seq{};
+  if (snd.seq.open(&seq, "default", SND_SEQ_OPEN_DUPLEX, SND_SEQ_NONBLOCK) < 0)
+    SKIP("The ALSA sequencer is not available");
+
+  std::vector<libremidi::message> received;
+  std::function<int(const snd_seq_event_t&)> process;
+  int stopped = 0;
+
+  {
+    libremidi::midi_in in{
+        libremidi::input_configuration{
+            .on_message = [&](libremidi::message&& m) { received.push_back(std::move(m)); }},
+        libremidi::alsa_seq::input_configuration{
+            .context = seq,
+            .manual_poll =
+                [&](const libremidi::alsa_seq::poll_parameters& params) {
+      process = params.callback;
+      return true;
+    },
+            .stop_poll =
+                [&](snd_seq_addr_t) {
+      ++stopped;
+      return true;
+    }}};
+
+    REQUIRE(in.open_virtual_port("manual") == stdx::error{});
+    REQUIRE(in.is_port_open());
+    REQUIRE(process);
+
+    // Send a note to the port that was just created, from its own client
+    snd_seq_event_t note;
+    snd_seq_ev_clear(&note);
+    snd_seq_ev_set_noteon(&note, 0, 60, 100);
+    snd_seq_ev_set_direct(&note);
+    note.dest.client = snd.seq.client_id(seq);
+    note.dest.port = 0;
+    REQUIRE(snd.seq.event_output(seq, &note) >= 0);
+    REQUIRE(snd.seq.drain_output(seq) >= 0);
+
+    for (int i = 0; i < 100 && received.empty(); i++)
+    {
+      snd_seq_event_t* ev{};
+      while (snd.seq.event_input(seq, &ev) >= 0 && ev)
+        process(*ev);
+      std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+
+    REQUIRE(received.size() == 1);
+    CHECK(received[0].bytes == libremidi::channel_events::note_on(1, 60, 100).bytes);
+  }
+
+  CHECK(stopped > 0);
+  snd.seq.close(seq);
+}
+#endif
