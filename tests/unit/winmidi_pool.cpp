@@ -25,7 +25,8 @@ using pool_type = w::connection_pool<std::string, connection>;
 struct connection
 {
   pool_type::reservation reservation;
-  std::shared_ptr<connection> replaced;
+  std::shared_ptr<connection> replaced;    // what create() was given
+  std::shared_ptr<connection> replacement; // set by the pool
   std::atomic<bool> open{true};
 
   explicit connection(pool_type::reservation&& ticket, std::shared_ptr<connection> dead = {})
@@ -84,6 +85,59 @@ static void dead_connection_is_replaced()
 
   fresh.reset();
   require(p.acquire() != nullptr && p.created == 3, "the key was not freed by its last owner");
+}
+
+// The inputs still open on a dead connection receive on its replacement, also
+// after the port that made the replacement has closed.
+static void dead_connection_keeps_its_replacement()
+{
+  counting_pool p;
+  auto old_port = p.acquire();
+  for (int replug = 1; replug <= 2; ++replug)
+  {
+    auto live = p.acquire();
+    live->open = false;
+    live.reset();
+    auto new_port = p.acquire();
+    require(p.created == 1 + replug, "a dead connection was handed out");
+    new_port->replaced.reset();
+    new_port.reset();
+    require(p.acquire() && p.created == 1 + replug, "the replacement closed under the old port");
+  }
+  old_port.reset();
+  require(p.acquire() && p.created == 4, "the old port did not release the last replacement");
+}
+
+// Not even an open that fails makes the next one forget the dead connection.
+static void failed_replacement_is_tried_again()
+{
+  counting_pool p;
+  auto dead = p.acquire();
+  dead->open = false;
+  const auto fail = [&] {
+    try
+    {
+      p.pool.acquire("endpoint", [](auto, auto) -> std::shared_ptr<connection> {
+        throw std::runtime_error{"open failed"};
+      }, [](const connection& c) { return c.open.load(); });
+      require(false, "the failure was swallowed");
+    }
+    catch (const std::runtime_error& e) { require(e.what() == std::string{"open failed"}, e.what()); }
+  };
+  fail();
+  fail();
+  auto fresh = p.acquire();
+  require(fresh->replaced == dead, "a failed open lost the connection to replace");
+  fresh->replaced.reset();
+
+  // After a failure too, the dead connection frees the key with its last port.
+  fresh->open = false;
+  fail();
+  fresh.reset();
+  dead.reset();
+  auto next = std::async(std::launch::async, [&] { return p.acquire(); });
+  require(next.wait_for(5s) == std::future_status::ready, "the key was not freed");
+  require(!next.get()->replaced, "a connection without ports was replaced");
 }
 
 static void failed_open_frees_the_key()
@@ -214,6 +268,8 @@ int main() try
 {
   concurrent_acquire_shares_one_connection();
   dead_connection_is_replaced();
+  dead_connection_keeps_its_replacement();
+  failed_replacement_is_tried_again();
   failed_open_frees_the_key();
   acquire_from_callback_does_not_wait();
   subscribers_change_during_dispatch();

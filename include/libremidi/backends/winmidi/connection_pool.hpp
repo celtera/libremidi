@@ -23,6 +23,7 @@ struct receive_scope
 };
 // A weak cache alone permits a new open to race the last owner's disconnect.
 // Keep the key reserved until destruction of the native resource has completed.
+// Value has a member std::shared_ptr<Value> replacement, which only the pool sets.
 template <typename Key, typename Value>
 class connection_pool
 {
@@ -46,8 +47,9 @@ public:
     std::shared_ptr<state> table;
     Key key;
     unsigned long long owner;
-    reservation(std::shared_ptr<state> t, Key k, unsigned long long o)
-        : table{std::move(t)}, key{std::move(k)}, owner{o} { }
+    slot replaced; // Has the key again if the value that replaces it was not made.
+    reservation(std::shared_ptr<state> t, Key k, unsigned long long o, slot r)
+        : table{std::move(t)}, key{std::move(k)}, owner{o}, replaced{std::move(r)} { }
     reservation(reservation&&) = default;
     ~reservation()
     {
@@ -58,7 +60,10 @@ public:
           // A value that replaced a dead one keeps the key after it.
           const auto entry = table->entries.find(key);
           if (entry != table->entries.end() && entry->second.owner == owner)
-            table->entries.erase(entry);
+          {
+            if (replaced.value.expired()) table->entries.erase(entry);
+            else entry->second = std::move(replaced);
+          }
         }
         table->changed.notify_all();
       }
@@ -67,14 +72,17 @@ public:
 
   // create(reservation, dead) retains the reservation until *after* physical
   // teardown. dead is the value it replaces: one that its users still hold but
-  // that reusable() refused, or null. Neither SDK construction nor destruction,
-  // nor reusable(), happens under the registry mutex.
+  // that reusable() refused, or null. It then keeps its replacement alive for these
+  // users, and it is given again to the next create() if this one throws.
+  // Neither SDK construction nor destruction, nor reusable(), happens under the
+  // registry mutex.
   std::shared_ptr<Value> acquire(const Key& key, auto&& create, auto&& reusable)
   {
     std::unique_lock lock{table->mutex};
     for (;;)
     {
       std::shared_ptr<Value> dead;
+      slot replaced;
       auto [it, inserted] = table->entries.try_emplace(key);
       if (!inserted)
       {
@@ -98,12 +106,14 @@ public:
           lock.lock();
           continue;
         }
+        replaced = it->second;
         dead = std::move(existing);
       }
       const auto owner = ++table->owners;
       it->second = slot{{}, owner};
       lock.unlock();
-      auto value = create(reservation{table, key, owner}, std::move(dead));
+      auto value = create(reservation{table, key, owner, std::move(replaced)}, dead);
+      if (dead) dead->replacement = value;
       lock.lock();
       if (const auto entry = table->entries.find(key);
           entry != table->entries.end() && entry->second.owner == owner)

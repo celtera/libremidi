@@ -115,6 +115,14 @@ try
   require(eventually([&] { return first == 4u; }),
           "the input opened before the removal does not continue");
 
+  // Also without the port that brought the connection back.
+  again.close_port();
+  require(eventually([&] {
+            out.send_ump(0x40903C00u, 5u);
+            return first == 5u;
+          }),
+          "the input opened before the removal stops with the one opened after it");
+
   std::puts("ports report the removal and work again after the return");
 }
 catch (const winrt::hresult_error& e)

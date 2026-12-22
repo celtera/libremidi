@@ -327,6 +327,10 @@ public:
 
   winrt::event_token lost{};
 
+  // Set by the pool. The inputs still open here receive on it, whether or not
+  // the port that made it stays open.
+  std::shared_ptr<ordinary_connection> replacement;
+
   // A connection that lost its device, or that was disconnected underneath,
   // is closed and unknown to its session: nothing reopens it.
   bool usable() const noexcept
