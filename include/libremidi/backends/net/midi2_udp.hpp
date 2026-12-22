@@ -411,10 +411,13 @@ private:
           == static_cast<uint8_t>(network_midi2::command::bye_reply))
         return;
 
-      if (m_sessions.size() >= max_sessions && !forget_an_unconfirmed_session())
+      if (m_closing
+          || (m_sessions.size() >= max_sessions && !forget_an_unconfirmed_session()))
       {
         network_midi2::datagram_writer w;
-        w.bye(network_midi2::bye_reason::too_many_sessions);
+        w.bye(
+            m_closing ? network_midi2::bye_reason::user_terminated
+                      : network_midi2::bye_reason::too_many_sessions);
         boost::system::error_code ignored;
         m_socket.send_to(
             boost::asio::const_buffer(w.bytes.data(), w.bytes.size()), m_from, 0, ignored);

@@ -475,6 +475,28 @@ TEST_CASE("a client that found the host full gets in later", "[network_midi2][ap
   CHECK(client.established_sessions() == 1);
 }
 
+TEST_CASE("a host that is closing does not take new clients", "[network_midi2][api]")
+{
+  auto host = std::make_unique<libremidi::net_ump::midi2_udp_endpoint>(
+      nullptr, nm2::session_configuration{});
+  const int port = free_port();
+  REQUIRE(host->open_host("127.0.0.1", port) == stdx::error{});
+
+  // Never answers the Bye: the host waits for it a moment
+  peer first{port}, second{port};
+  first.invite();
+  REQUIRE(!first.wait_for_command(nm2::command::invitation_reply_accepted).empty());
+
+  std::thread closing{[&] { host.reset(); }};
+  CHECK(!first.wait_for_command(nm2::command::bye).empty());
+  second.invite();
+  const auto answer = second.receive(1000ms);
+  closing.join();
+
+  REQUIRE(answer.size() == 8);
+  CHECK(answer[4] == static_cast<uint8_t>(nm2::command::bye));
+}
+
 TEST_CASE("two hosts cannot have the same port", "[network_midi2][api]")
 {
   const int port = free_port();
