@@ -83,6 +83,8 @@ add_test(NAME midi_stream_decoder_stream_test COMMAND midi_stream_decoder_stream
 add_test(NAME midi_timing_test COMMAND midi_timing_test)
 add_test(NAME rawio_test COMMAND rawio_test)
 add_test(NAME observer_filters_test COMMAND observer_filters_test)
+# ALSA gives the number of a closed client to the next one: other tests would interfere
+set_tests_properties(observer_filters_test PROPERTIES RUN_SERIAL TRUE)
 
 if(LIBREMIDI_HAS_COREMIDI)
   add_executable(coremidi_observer_test tests/integration/coremidi_observer.cpp)
