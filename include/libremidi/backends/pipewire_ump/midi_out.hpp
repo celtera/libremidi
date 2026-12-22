@@ -92,7 +92,11 @@ public:
   stdx::error close_port() override
   {
     stop_thread();
-    return do_close_port();
+    auto ret = do_close_port();
+    // process() does not run anymore: do not send the rest to the next port opened.
+    while (m_queue.pop())
+      ;
+    return ret;
   }
 
   stdx::error set_port_name(std::string_view port_name) override

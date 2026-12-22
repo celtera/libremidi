@@ -501,6 +501,14 @@ inline bool pod_control_fits(const spa_pod_builder& build, std::size_t bytes) no
   const std::size_t needed = sizeof(spa_pod_control) + SPA_ROUND_UP_N(bytes, std::size_t{8});
   return build.state.offset <= build.size && needed <= build.size - build.state.offset;
 }
+
+// Whether a sequence with only this control fits in an empty buffer.
+inline bool pod_sequence_fits(std::int64_t buffer_size, std::size_t bytes) noexcept
+{
+  constexpr std::int64_t headers = sizeof(spa_pod_sequence) + sizeof(spa_pod_control);
+  return buffer_size >= headers
+         && SPA_ROUND_UP_N(bytes, std::size_t{8}) <= static_cast<std::size_t>(buffer_size - headers);
+}
 }
 
 #if defined(__clang__)
