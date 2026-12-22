@@ -36,11 +36,12 @@ void until(auto condition, const char* message)
 
 // Inputs progress from [A] to [B] to [B,C] to [B,C,D]... Outputs start at [X,Y].
 std::atomic<int> generation{}, input_scans{}, output_scans{}, output_count{2};
-std::atomic<int> caps_delay_ms{}, publish_at_scan{-1};
+std::atomic<int> caps_delay_ms{}, publish_at_scan{-1}, publish_scans{1};
 std::atomic<bool> fail_wait{};
 UINT input_size()
 {
-  if (++input_scans == publish_at_scan)
+  const int scan = ++input_scans, first = publish_at_scan;
+  if (first >= 0 && scan >= first && scan < first + publish_scans)
     ++generation; // WinMM publishes one more input, whenever this scan happens.
   return std::max(generation.load(), 1);
 }
@@ -165,6 +166,14 @@ static auto since(std::chrono::steady_clock::time_point start)
       std::chrono::steady_clock::now() - start);
 }
 
+// An observer settles when it starts, as after a notification: wait for the end
+// of these three scans before counting others.
+static int settled(const std::atomic<int>& scans, int before)
+{
+  until([&] { return scans == before + 3; }, "expected three settling scans at startup");
+  return scans;
+}
+
 // Each observer below watches inputs only, and is alone: `input_cm` is its registration.
 static void test_settling()
 {
@@ -173,18 +182,26 @@ static void test_settling()
   observer_configuration conf;
   conf.notify_in_constructor = false;
   conf.input_added = [&](const input_port&) { ++added; };
-  auto obs = make<observer_winmm>(std::move(conf), winmm_observer_configuration{.poll_period = 20ms});
 
-  // WinMM publishes the port after the first scan that follows its interface.
-  // The next scan is due 400 ms after the hint; a reconciliation, 2.1 s after.
-  int scans = input_scans;
-  publish_at_scan = scans + 2;
+  // The interface arrived just before the registration: there is no
+  // notification, and WinMM publishes the port after the first snapshot.
+  publish_at_scan = input_scans + 2;
   auto start = std::chrono::steady_clock::now();
+  auto obs = make<observer_winmm>(std::move(conf), winmm_observer_configuration{.poll_period = 20ms});
+  int scans = settled(input_scans, publish_at_scan - 1);
+  require(added == 1, "port published after the first snapshot missed");
+  require(since(start) < 1900ms, "startup scans were left to the slow reconciliation");
+
+  // A device with two ports, that WinMM publishes one after the other: the
+  // third scan, due one second after the hint, must happen even though the
+  // second one found a change. A reconciliation is due 2.1 s after the hint.
+  publish_at_scan = scans + 2;
+  publish_scans = 2;
+  start = std::chrono::steady_clock::now();
   input_cm.signal(interface_arrival);
-  until([&] { return added == 1; }, "late port missed");
-  require(since(start) < 1500ms, "late port was left to the slow reconciliation");
-  std::this_thread::sleep_for(1400ms - since(start));
-  require(input_scans == scans + 2, "settling continued after it found the change");
+  until([&] { return added == 3; }, "late ports missed");
+  require(since(start) < 1900ms, "second port was left to the slow reconciliation");
+  require(input_scans == scans + 3, "expected three settling scans for two ports");
 
   // Nothing changes: the settling scans are bounded.
   scans = input_scans;
@@ -194,19 +211,20 @@ static void test_settling()
   require(since(start) < 1900ms, "settling scans were left to the slow reconciliation");
   std::this_thread::sleep_for(600ms);
   require(input_scans == scans + 3, "settling scans are not bounded");
-  require(added == 1, "quiet hint reported a port");
-  std::puts("settling: late port found by the second of three bounded rescans");
+  require(added == 3, "quiet hint reported a port");
+  std::puts("settling: ports published late found by three bounded scans, at startup and after a hint");
 }
 
-static void test_slow_poll_period()
+static void test_slow_poll_period(std::chrono::milliseconds period)
 {
   using namespace libremidi;
   std::atomic<int> added{};
   observer_configuration conf;
   conf.notify_in_constructor = false;
   conf.input_added = [&](const input_port&) { ++added; };
-  auto obs = make<observer_winmm>(std::move(conf), winmm_observer_configuration{.poll_period = 1h});
-  const int scans = input_scans;
+  const int before = input_scans + 1; // The first snapshot.
+  auto obs = make<observer_winmm>(std::move(conf), winmm_observer_configuration{.poll_period = period});
+  const int scans = settled(input_scans, before);
   std::this_thread::sleep_for(2300ms);
   require(input_scans == scans, "idle watcher scanned more often than poll_period");
   ++generation;
@@ -215,7 +233,7 @@ static void test_slow_poll_period()
   const auto start = std::chrono::steady_clock::now();
   obs.reset();
   require(since(start) < 1s, "slow poll_period blocked shutdown");
-  std::puts("poll_period: a one-hour period is not reconciled every two seconds; notifications still scan");
+  std::puts("poll_period: a very long period is not reconciled every two seconds; notifications still scan");
 }
 
 static void test_wait_failure()
@@ -298,7 +316,7 @@ static bool test_registration()
   }
   require(active_at_snapshot == 2, "partial registration not rolled back before snapshot");
 
-  const int initial_input = input_scans, initial_output = output_scans;
+  const int initial_input = settled(input_scans, 1), initial_output = settled(output_scans, 1);
   generation = 1;
   for (int i = 0; i < 12; ++i)
     input_cm.signal(interface_arrival);
@@ -309,9 +327,10 @@ static bool test_registration()
   generation = 2;
   input_cm.signal(interface_arrival);
   until([&] { return added_c == 1; }, "second notification missed progressive port C");
+  until([&] { return input_scans == initial_input + 4; }, "settling incomplete after the last hint");
   generation = 3; // No further event: WinMM publishes D after its interface.
   until([&] { return added_d == 1; }, "quiet reconciliation missed late D");
-  require(input_scans == initial_input + 3, "unexpected polling between reconciliations");
+  require(input_scans == initial_input + 5, "unexpected polling between reconciliations");
   output_count = 0;
   output_cm.signal(interface_removal);
   until([&] { return unregistrations == registrations; }, "destroying observer from callback");
@@ -342,7 +361,8 @@ int main()
   if (test_registration())
   {
     test_settling();
-    test_slow_poll_period();
+    test_slow_poll_period(1h);
+    test_slow_poll_period(std::chrono::milliseconds::max()); // Never poll.
     test_wait_failure();
     test_slow_drivers();
   }

@@ -144,7 +144,7 @@ if(LIBREMIDI_HAS_WINMM)
   target_compile_features(winmm_hotplug_test PRIVATE cxx_std_${CMAKE_CXX_STANDARD})
   target_link_libraries(winmm_hotplug_test PRIVATE winmm)
   add_test(NAME winmm_hotplug_test COMMAND winmm_hotplug_test)
-  set_tests_properties(winmm_hotplug_test PROPERTIES TIMEOUT 30)
+  set_tests_properties(winmm_hotplug_test PROPERTIES TIMEOUT 60)
 endif()
 
 # PipeWire shared-context regression tests. Standalone programs (no Catch2):

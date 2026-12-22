@@ -159,7 +159,8 @@ class observer_worker
 
 public:
   // WinMM can publish a port some time after its device interface: a
-  // notification is followed by scans at these delays, until one sees a change.
+  // notification is followed by scans at these delays. All of them run: the
+  // first change can be only one of the ports of a device.
   static constexpr milliseconds settle[]{
       milliseconds{100}, milliseconds{400}, milliseconds{1000}};
 
@@ -192,7 +193,7 @@ public:
   void stop() noexcept { SetEvent(events[0]); }
   bool stopped() const noexcept { return WaitForSingleObject(events[0], 0) == WAIT_OBJECT_0; }
 
-  // scan(bool input) returns whether the ports of that direction changed.
+  // scan(bool input) looks for changes in the ports of that direction.
   void run(milliseconds poll_period, auto scan)
   {
     if (count == 1)
@@ -203,10 +204,15 @@ public:
     struct
     {
       clock::time_point due, hint;
-      std::size_t step{settled};
+      std::size_t step{};
     } flow[3];
+    // Start as if notified: WinMM may not have published yet the ports of a
+    // device that arrived just before the registration.
     for (DWORD i = 1; i < count; ++i)
-      flow[i].due = clock::now() + reconcile;
+    {
+      flow[i].hint = clock::now();
+      flow[i].due = flow[i].hint + settle[0];
+    }
 
     for (;;)
     {
@@ -234,14 +240,11 @@ public:
         auto& f = flow[i];
         if (f.due > now || stopped())
           continue;
-        const bool found = scan(is_input[i]);
-        if (f.step < settled && !found && ++f.step < settled)
+        scan(is_input[i]);
+        if (f.step < settled && ++f.step < settled)
           f.due = f.hint + settle[f.step];
         else
-        {
-          f.step = settled;
           f.due = clock::now() + reconcile;
-        }
       }
     }
   }

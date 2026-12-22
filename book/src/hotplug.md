@@ -29,8 +29,9 @@ On Windows 10 and later, the automatic WinMM observer subscribes to MIDI input
 and output device-interface changes, whatever Windows version the application
 targets. The first notification schedules a scan of that direction within
 100 ms; further notifications cannot postpone it. WinMM can publish a port
-after its device interface: if that scan finds no change, two more follow,
-400 ms and one second after the notification.
+after its device interface, and the ports of one device one after the other:
+two more scans follow, 400 ms and one second after the last notification. The
+same three scans run after the observer is created.
 
 An idle observer is not entirely quiet. WinMM can also change without any
 notification, so the worker rechecks each subscribed direction every

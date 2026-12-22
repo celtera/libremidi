@@ -53,26 +53,25 @@ protected:
     check_output_ports();
   }
 
-  bool check_input_ports(const winmm::observer_worker* worker = nullptr)
+  void check_input_ports(const winmm::observer_worker* worker = nullptr)
   {
-    return check_ports(
+    check_ports(
         inputPortList, notifyInputs, configuration.input_added, configuration.input_removed, worker);
   }
 
-  bool check_output_ports(const winmm::observer_worker* worker = nullptr)
+  void check_output_ports(const winmm::observer_worker* worker = nullptr)
   {
-    return check_ports(
+    check_ports(
         outputPortList, notifyOutputs, configuration.output_added, configuration.output_removed, worker);
   }
 
-  // Returns whether a complete scan differs from the previous one.
   template <typename Port>
-  bool check_ports(
+  void check_ports(
       std::vector<Port>& previous, bool& notify, const auto& added, const auto& removed,
       const winmm::observer_worker* worker)
   {
     if ((!added && !removed) || !configuration.accepts(transport_type::hardware))
-      return false;
+      return;
 
     // A stopping observer does not wait for the remaining drivers to answer.
     // A device that cannot be read is absent from the scan, not a reason to
@@ -81,11 +80,12 @@ protected:
     std::vector<Port> current;
     winmm::get_port_list(current, stopping);
     if (stopping())
-      return false; // An interrupted scan does not update the baseline.
+      return; // An interrupted scan does not update the baseline.
 
     // For listed ports the numbered name identifies the occurrence.
-    bool changed = false;
     auto report_missing = [&](const auto& from, const auto& other, const auto& report) {
+      if (!notify || !report)
+        return;
       for (const auto& port : from)
       {
         // A callback may destroy its automatic observer in the middle of a diff.
@@ -94,18 +94,13 @@ protected:
         if (std::ranges::none_of(other, [&](const auto& p) {
               return p.display_name == port.display_name && p.device == port.device;
             }))
-        {
-          changed = true;
-          if (notify && report)
-            report(port);
-        }
+          report(port);
       }
     };
     report_missing(previous, current, removed);
     report_missing(current, previous, added);
     previous = std::move(current);
     notify = true;
-    return changed;
   }
 
   std::vector<input_port> inputPortList;
@@ -133,7 +128,7 @@ class observer_threaded final : public observer_api
     void watch()
     {
       run(configuration.poll_period, [this](bool input) {
-        return input ? check_input_ports(this) : check_output_ports(this);
+        input ? check_input_ports(this) : check_output_ports(this);
       });
     }
   };
