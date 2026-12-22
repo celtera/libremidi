@@ -406,9 +406,13 @@ struct session_configuration
   uint32_t ping_interval = 10000;
   // The session is over when nothing was received for this long
   uint32_t timeout = 30000;
-  // How long a missing command is waited for before asking for it again
+  // How long a missing command is waited for before asking for it. Each
+  // repeated request waits twice as long as the one before, up to 16 times
+  // recovery_wait, and the command is given up on when the last one has had its
+  // time: at 10, 30, 70 and 150 ms, then 310 ms with these values, which leaves
+  // room for a retry on a network with a round trip of 100 ms and more.
   uint32_t recovery_wait = 10;
-  int retransmit_attempts = 3;
+  int retransmit_attempts = 4;
   // Empty UMP Data commands follow the last data, so that the receiver can
   // notice that the last datagrams were lost: it only asks for what it knows
   // to be missing. The first after idle_first, then as many as there are
@@ -684,6 +688,7 @@ private:
     m_has_sent_data = false;
     m_out_of_sequence_datagrams = 0;
     m_refused_sequence.reset();
+    m_requested_at.reset();
     m_reset_pending = false;
     m_retransmit_from.reset();
   }
@@ -859,8 +864,12 @@ private:
       }
     }
 
-    // A command is missing and what follows it is waiting
-    if (m_gap_since && now - *m_gap_since >= configuration.recovery_wait)
+    // A command is missing and what follows it is waiting. Longer each time:
+    // the answer takes a round trip, and asking again before that only brings
+    // the same commands twice.
+    if (m_gap_since
+        && now - *m_gap_since >= uint64_t{configuration.recovery_wait}
+                                     << std::clamp(m_gap_attempts, 0, 4))
     {
       if (m_gap_attempts >= configuration.retransmit_attempts)
       {
@@ -871,6 +880,7 @@ private:
       {
         m_gap_attempts++;
         m_gap_since = now;
+        m_requested_at = now;
         request_missing();
       }
     }
@@ -936,7 +946,7 @@ private:
     }
   }
 
-  void on_ump_data(const command_view& cmd)
+  void on_ump_data(const command_view& cmd, uint64_t now)
   {
     const uint16_t sequence = cmd.specific_16();
 
@@ -944,11 +954,16 @@ private:
     if (m_reset_pending)
       return;
 
-    m_data_commands++;
-
     // Already delivered: a repeat
     if (sequence != m_expected && !sequence_after(sequence, m_expected))
+    {
+      // Several requests for the same command bring it several times, or once
+      // we have gone on without it: that is no sign of another numbering.
+      if (!m_requested_at || now - *m_requested_at >= late_answer_ms)
+        m_data_commands++;
       return;
+    }
+    m_data_commands++;
 
     // Further ahead than loss explains: not from this stream
     if (static_cast<uint16_t>(sequence - m_expected) > max_sequence_jump)
@@ -1241,7 +1256,7 @@ private:
 
       case command::ump_data:
         if (m_state == session_state::established)
-          on_ump_data(cmd);
+          on_ump_data(cmd, now);
         // A client that is still inviting says nothing: the host may have
         // accepted already, in an answer that was lost and will come again.
         else if (m_state != session_state::closing && m_state != session_state::inviting)
@@ -1428,11 +1443,14 @@ private:
     m_invitation_pending = true;
   }
 
-  static constexpr std::size_t max_held_commands = 256;
+  // What arrives at a command per millisecond while one is waited for
+  static constexpr std::size_t max_held_commands = 512;
   static constexpr int max_requests_per_datagram = 64;
   // What is further ahead than this is not waited for
   static constexpr uint16_t max_sequence_jump = 4096;
   static constexpr int max_out_of_sequence_datagrams = 64;
+  // An answer can still come this long after the request
+  static constexpr uint64_t late_answer_ms = 1000;
   // A peer that skips what it cannot get does so well within this
   static constexpr uint64_t refused_patience_ms = 500;
   static constexpr uint64_t reset_retry_ms = 200;
@@ -1491,6 +1509,8 @@ private:
   std::deque<held_command> m_held;
   std::optional<uint64_t> m_gap_since;
   int m_gap_attempts = 0;
+  // The last time we asked for something
+  std::optional<uint64_t> m_requested_at;
   // In the datagram being read
   int m_data_commands = 0;
   int m_data_commands_in_sequence = 0;

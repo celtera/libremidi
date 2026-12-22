@@ -34,6 +34,7 @@ struct test_link
   double loss = 0.;
   double duplication = 0.;
   uint32_t jitter = 0;
+  uint32_t latency = 0;
 
   explicit test_link(nm2::session_configuration host_conf = {}, nm2::session_configuration client_conf = {})
       : host{nm2::role::host, std::move(host_conf)}
@@ -64,7 +65,7 @@ struct test_link
     const int copies = chance() < duplication ? 2 : 1;
     for (int i = 0; i < copies; i++)
     {
-      const uint64_t delay = jitter ? rng() % (jitter + 1) : 0;
+      const uint64_t delay = latency + (jitter ? rng() % (jitter + 1) : 0);
       queue.push_back({bytes(d.begin(), d.end()), now + delay});
     }
   }
@@ -100,7 +101,7 @@ struct test_link
   void connect()
   {
     client.invite(now);
-    run(50);
+    run(50 + 4 * latency);
   }
 };
 
@@ -116,6 +117,19 @@ std::vector<uint32_t> notes(int count)
 }
 
 const uint8_t M = 0x4D, I = 0x49, D = 0x44;
+
+bool has_command(const std::vector<bytes>& datagrams, uint8_t code)
+{
+  for (const auto& d : datagrams)
+  {
+    nm2::datagram_reader reader{d};
+    nm2::command_view cmd;
+    while (reader.next(cmd))
+      if (static_cast<uint8_t>(cmd.code) == code)
+        return true;
+  }
+  return false;
+}
 }
 
 TEST_CASE("SHA-256 test vectors", "[network_midi2]")
@@ -331,6 +345,77 @@ TEST_CASE("lost, repeated and reordered datagrams do not show in the stream", "[
   // Not CHECK(a == b): a failure would print megabytes
   CHECK(bool(l.host_received == sent_up));
   CHECK(bool(l.client_received == sent_down));
+}
+
+TEST_CASE("a burst of loss is recovered whatever the latency", "[network_midi2]")
+{
+  // Nothing but the default settings
+  const int lost = GENERATE(5, 70, 100);
+  const uint32_t round_trip = GENERATE(0, 4, 16, 24, 40, 60, 100, 150);
+  CAPTURE(lost, round_trip);
+
+  test_link l;
+  l.latency = round_trip / 2;
+  l.connect();
+  REQUIRE(l.client.established());
+
+  // A note per millisecond
+  const auto sent = notes(600);
+  for (int i = 0; i < 600; i++)
+  {
+    l.loss = (i >= 200 && i < 200 + lost) ? 1. : 0.;
+    l.client.send_ump(sent.data() + 2 * i, 2, l.now);
+    l.run(1);
+  }
+  l.run(2000);
+
+  CHECK(l.host_received.size() == sent.size());
+  CHECK(bool(l.host_received == sent));
+  // Asking too often must not pass for a stream that lost its place
+  CHECK_FALSE(has_command(l.sent_by_host, 0x82));
+}
+
+TEST_CASE("missing commands are asked for less and less often", "[network_midi2]")
+{
+  test_link l;
+  l.connect();
+  l.sent_by_host.clear();
+
+  // 0 to 4 never come
+  const uint64_t start = l.now;
+  l.host.on_datagram(bytes{M, I, D, I, 0xFF, 1, 0, 5, 0x20, 0x90, 0x3C, 0x40}, l.now);
+  std::vector<uint64_t> at;
+  for (int i = 0; i < 400 && l.host_received.empty(); i++)
+  {
+    l.sent_by_host.clear();
+    l.host.tick(++l.now);
+    if (has_command(l.sent_by_host, 0x80))
+      at.push_back(l.now - start);
+  }
+  CHECK(at == std::vector<uint64_t>{10, 30, 70, 150});
+  // Then the stream goes on without them
+  CHECK(l.now - start == 310);
+  CHECK(l.host_received == std::vector<uint32_t>{0x20903C40});
+}
+
+TEST_CASE("answers that come after we gave up do not reset the session", "[network_midi2]")
+{
+  test_link l;
+  l.latency = 200;
+  l.connect();
+  REQUIRE(l.client.established());
+
+  const auto sent = notes(100);
+  l.client.send_ump(sent.data(), 2, l.now);
+  l.run(1);
+  l.loss = 1.;
+  for (int i = 1; i < 80; i++)
+    l.client.send_ump(sent.data() + 2 * i, 2, l.now);
+  l.loss = 0.;
+  l.client.send_ump(sent.data() + 160, 2, l.now);
+  l.run(3000);
+
+  CHECK_FALSE(has_command(l.sent_by_host, 0x82));
 }
 
 TEST_CASE("what cannot be recovered is skipped, and the stream goes on", "[network_midi2]")
@@ -620,19 +705,6 @@ std::size_t total_bytes(const std::vector<bytes>& datagrams)
     n += d.size();
   return n;
 }
-
-bool has_command(const std::vector<bytes>& datagrams, uint8_t code)
-{
-  for (const auto& d : datagrams)
-  {
-    nm2::datagram_reader reader{d};
-    nm2::command_view cmd;
-    while (reader.next(cmd))
-      if (static_cast<uint8_t>(cmd.code) == code)
-        return true;
-  }
-  return false;
-}
 }
 
 TEST_CASE("retransmit requests cannot be made to send without end", "[network_midi2][hostile]")
@@ -703,7 +775,7 @@ TEST_CASE("a stream that lost its place is started again", "[network_midi2][host
 
   // Close enough to be waited for, then skipped to: the host is now ahead of its client
   l.host.on_datagram(data_command(1000), l.now);
-  l.run(200);
+  l.run(1500);
   REQUIRE(l.host_received == std::vector<uint32_t>{0x209003E8});
   l.host_received.clear();
   l.sent_by_host.clear();
