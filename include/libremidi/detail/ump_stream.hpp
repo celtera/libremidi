@@ -87,4 +87,33 @@ segment_ump_stream(const uint32_t* ump_stream, std::size_t count, auto write_fun
   return stdx::error{};
 }
 
+/**
+ * Utility function to send an ump stream to APIs that take batches of whole messages.
+ * begin() starts an empty batch, add(ump, bytes) tells whether the message fits in the
+ * current one, and send() sends it.
+ */
+inline stdx::error
+batch_ump_stream(const uint32_t* ump_stream, std::size_t count, auto begin, auto add, auto send)
+{
+  begin();
+  stdx::error sent;
+  const auto err = segment_ump_stream(
+      ump_stream, count, [&](const uint32_t* ump, int bytes) -> stdx::error {
+    if (add(ump, bytes))
+      return {};
+    sent = send();
+    if (sent.is_set())
+      return sent;
+    begin();
+    if (!add(ump, bytes))
+      return std::errc::not_enough_memory;
+    return {};
+  });
+  // A batch that could not be sent is not tried again. In the other cases the
+  // messages added before an error are complete: send them too.
+  if (!sent.is_set())
+    sent = send();
+  return err.is_set() ? err : sent;
+}
+
 }

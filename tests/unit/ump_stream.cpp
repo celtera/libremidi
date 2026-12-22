@@ -83,3 +83,60 @@ TEST_CASE("The first failed write stops the stream and is returned", "[ump_strea
   REQUIRE(sink.send(words, std::size(words)) == stdx::error{std::errc::io_error});
   REQUIRE(sink.packets == packets{{words, 4}, {words + 1, 8}});
 }
+
+namespace
+{
+// What CoreMIDI does with a stream: batches of limited size.
+struct batching_sink
+{
+  std::size_t capacity;
+  std::size_t fail_on_batch{};
+  std::vector<uint32_t> current{};
+  std::vector<std::vector<uint32_t>> batches{};
+
+  stdx::error send(const uint32_t* words, std::size_t count)
+  {
+    return libremidi::batch_ump_stream(
+        words, count, [&] { current.clear(); },
+        [&](const uint32_t* ump, int bytes) {
+      if (current.size() + bytes / 4 > capacity)
+        return false;
+      current.insert(current.end(), ump, ump + bytes / 4);
+      return true;
+    }, [&]() -> stdx::error {
+      batches.push_back(current);
+      if (batches.size() == fail_on_batch)
+        return std::errc::io_error;
+      return {};
+    });
+  }
+};
+using batches = std::vector<std::vector<uint32_t>>;
+}
+
+TEST_CASE("A stream is sent in batches of whole packets", "[ump_stream]")
+{
+  const uint32_t words[]{0x40904000, 1, 0x40904000, 2, 0x2090407f, 0x40904000, 3};
+  batching_sink sink{.capacity = 3};
+  REQUIRE(sink.send(words, std::size(words)) == stdx::error{});
+  REQUIRE(sink.batches == batches{{0x40904000, 1}, {0x40904000, 2, 0x2090407f}, {0x40904000, 3}});
+
+  SECTION("Including the ones before a truncated tail")
+  {
+    batching_sink truncated{.capacity = 3};
+    REQUIRE(
+        truncated.send(words, std::size(words) - 1) == stdx::error{std::errc::bad_message});
+    REQUIRE(truncated.batches == batches{{0x40904000, 1}, {0x40904000, 2, 0x2090407f}});
+  }
+}
+
+TEST_CASE("A batch that failed is not sent again", "[ump_stream]")
+{
+  const uint32_t words[]{0x40904000, 1, 0x40904000, 2, 0x40904000, 3};
+  for (std::size_t failing : {1, 2, 3})
+  {
+    batching_sink sink{.capacity = 2, .fail_on_batch = failing};
+    REQUIRE(sink.send(words, std::size(words)) == stdx::error{std::errc::io_error});
+    REQUIRE(sink.batches.size() == failing);
+  }
+}

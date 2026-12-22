@@ -95,27 +95,15 @@ public:
   stdx::error send_ump(const uint32_t* ump_stream, std::size_t count) override
   {
     MIDIEventList* eventList = reinterpret_cast<MIDIEventList*>(m_eventListBuffer);
-    MIDIEventPacket* packet = MIDIEventListInit(eventList, kMIDIProtocol_2_0);
+    MIDIEventPacket* packet{};
     const MIDITimeStamp ts = LIBREMIDI_AUDIO_GET_CURRENT_HOST_TIME();
 
-    auto append = [&](const uint32_t* ump, int bytes) -> stdx::error {
+    return batch_ump_stream(
+        ump_stream, count, [&] { packet = MIDIEventListInit(eventList, kMIDIProtocol_2_0); },
+        [&](const uint32_t* ump, int bytes) {
       packet = MIDIEventListAdd(eventList, event_list_max_size, packet, ts, bytes / 4, ump);
-      if (!packet)
-      {
-        if (auto err = push_event_list(eventList); err.is_set())
-          return err;
-        packet = MIDIEventListInit(eventList, kMIDIProtocol_2_0);
-        packet = MIDIEventListAdd(eventList, event_list_max_size, packet, ts, bytes / 4, ump);
-        if (!packet)
-          return std::errc::not_enough_memory;
-      }
-      return {};
-    };
-
-    // The packets added before a truncated tail are complete: send them too.
-    const auto err = segment_ump_stream(ump_stream, count, append);
-    const auto pushed = push_event_list(eventList);
-    return err.is_set() ? err : pushed;
+      return packet != nullptr;
+    }, [&] { return push_event_list(eventList); });
   }
 
   stdx::error push_event_list(MIDIEventList* eventList)
