@@ -96,6 +96,7 @@ typedef struct libremidi_observer_configuration
   bool track_virtual;
   bool track_any;
   bool notify_in_constructor;
+  bool track_network;
 } libremidi_observer_configuration;
 
 typedef struct libremidi_midi1_callback
