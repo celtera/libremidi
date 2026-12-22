@@ -1,6 +1,7 @@
 #include "../include_catch.hpp"
 
 #include <libremidi/protocols/mmc.hpp>
+#include <libremidi/protocols/mpe.hpp>
 #include <libremidi/protocols/msc.hpp>
 #include <libremidi/protocols/mvc.hpp>
 
@@ -683,5 +684,772 @@ TEST_CASE("MVC processor output", "[mvc]")
     proc.set_playback_speed(1, 8192);
     REQUIRE(sent.size() == 1);
     REQUIRE(sent[0].get_message_type() == libremidi::message_type::PITCH_BEND);
+  }
+}
+
+// MPE Tests
+
+TEST_CASE("MPE MCM message building", "[mpe]")
+{
+  SECTION("lower zone MCM")
+  {
+    auto msgs = libremidi::mpe_protocol::make_mcm(libremidi::mpe_protocol::zone_type::lower, 7);
+    REQUIRE(msgs.size() == 4);
+    // CC101=0 on ch1: B0 65 00
+    REQUIRE(msgs[0][0] == 0xB0);
+    REQUIRE(msgs[0][1] == 101);
+    REQUIRE(msgs[0][2] == 0x00);
+    // CC100=6 on ch1: B0 64 06
+    REQUIRE(msgs[1][0] == 0xB0);
+    REQUIRE(msgs[1][1] == 100);
+    REQUIRE(msgs[1][2] == 0x06);
+    // CC6=7 on ch1: B0 06 07
+    REQUIRE(msgs[2][0] == 0xB0);
+    REQUIRE(msgs[2][1] == 6);
+    REQUIRE(msgs[2][2] == 7);
+    // CC38=0 on ch1: B0 26 00
+    REQUIRE(msgs[3][0] == 0xB0);
+    REQUIRE(msgs[3][1] == 38);
+    REQUIRE(msgs[3][2] == 0x00);
+  }
+
+  SECTION("upper zone MCM")
+  {
+    auto msgs = libremidi::mpe_protocol::make_mcm(libremidi::mpe_protocol::zone_type::upper, 5);
+    REQUIRE(msgs.size() == 4);
+    // All on ch16: status byte = 0xBF
+    REQUIRE(msgs[0][0] == 0xBF);
+    REQUIRE(msgs[0][1] == 101);
+    REQUIRE(msgs[0][2] == 0x00);
+    REQUIRE(msgs[1][0] == 0xBF);
+    REQUIRE(msgs[1][1] == 100);
+    REQUIRE(msgs[1][2] == 0x06);
+    REQUIRE(msgs[2][2] == 5); // 5 member channels
+  }
+
+  SECTION("deactivate zone MCM")
+  {
+    auto msgs = libremidi::mpe_protocol::make_mcm(libremidi::mpe_protocol::zone_type::lower, 0);
+    REQUIRE(msgs[2][2] == 0); // 0 member channels = deactivate
+  }
+}
+
+TEST_CASE("MPE pitch bend sensitivity message building", "[mpe]")
+{
+  auto msgs = libremidi::mpe_protocol::make_pitch_bend_sensitivity(2, 48);
+  REQUIRE(msgs.size() == 4);
+  // CC101=0 on ch2: B1 65 00
+  REQUIRE(msgs[0][0] == 0xB1);
+  REQUIRE(msgs[0][1] == 101);
+  REQUIRE(msgs[0][2] == 0x00);
+  // CC100=0 on ch2: B1 64 00
+  REQUIRE(msgs[1][0] == 0xB1);
+  REQUIRE(msgs[1][1] == 100);
+  REQUIRE(msgs[1][2] == 0x00);
+  // CC6=48 on ch2: B1 06 30
+  REQUIRE(msgs[2][1] == 6);
+  REQUIRE(msgs[2][2] == 48);
+  // CC38=0 (cents)
+  REQUIRE(msgs[3][1] == 38);
+  REQUIRE(msgs[3][2] == 0);
+}
+
+TEST_CASE("MPE zone helpers", "[mpe]")
+{
+  using mpe = libremidi::mpe_protocol;
+
+  mpe::zone_config lower{mpe::zone_type::lower, 1, 7, 2, 48};
+  mpe::zone_config upper{mpe::zone_type::upper, 16, 5, 2, 48};
+
+  SECTION("member channel range")
+  {
+    auto [lo_first, lo_last] = mpe::member_channel_range(lower);
+    REQUIRE(lo_first == 2);
+    REQUIRE(lo_last == 8);
+
+    auto [up_first, up_last] = mpe::member_channel_range(upper);
+    REQUIRE(up_first == 11);
+    REQUIRE(up_last == 15);
+  }
+
+  SECTION("is_manager_channel")
+  {
+    REQUIRE(mpe::is_manager_channel(lower, 1));
+    REQUIRE_FALSE(mpe::is_manager_channel(lower, 2));
+    REQUIRE(mpe::is_manager_channel(upper, 16));
+    REQUIRE_FALSE(mpe::is_manager_channel(upper, 15));
+  }
+
+  SECTION("is_member_channel")
+  {
+    REQUIRE_FALSE(mpe::is_member_channel(lower, 1));
+    REQUIRE(mpe::is_member_channel(lower, 2));
+    REQUIRE(mpe::is_member_channel(lower, 8));
+    REQUIRE_FALSE(mpe::is_member_channel(lower, 9));
+
+    REQUIRE_FALSE(mpe::is_member_channel(upper, 16));
+    REQUIRE(mpe::is_member_channel(upper, 15));
+    REQUIRE(mpe::is_member_channel(upper, 11));
+    REQUIRE_FALSE(mpe::is_member_channel(upper, 10));
+  }
+
+  SECTION("inactive zone")
+  {
+    mpe::zone_config inactive{mpe::zone_type::lower, 1, 0, 2, 48};
+    REQUIRE_FALSE(mpe::is_manager_channel(inactive, 1));
+    REQUIRE_FALSE(mpe::is_member_channel(inactive, 2));
+  }
+}
+
+TEST_CASE("MPE MCM input parsing", "[mpe]")
+{
+  using mpe = libremidi::mpe_protocol;
+
+  mpe::event_variant received;
+  bool called = false;
+  libremidi::mpe_processor proc{{
+      .midi_out = [](libremidi::message&&) {},
+      .on_event = [&](const auto& v) { received = v; called = true; },
+      // Start with lower zone active so Ch1 is recognized as manager
+      .lower_zone = {mpe::zone_type::lower, 1, 0, 2, 48},
+      .upper_zone = {mpe::zone_type::upper, 16, 0, 2, 48},
+  }};
+
+  SECTION("configure lower zone via MCM")
+  {
+    // Feed the 4-message RPN sequence for MCM on Ch1
+    // But first we need Ch1 to be recognized -- MCM on Ch1 is always valid
+    // for lower zone regardless of current zone state.
+    // Actually, on_midi classifies the channel first. With no active zones,
+    // Ch1 won't be classified. The MCM parsing must handle Ch1/Ch16 specially.
+
+    // Let's simulate receiving MCM by sending raw CCs on Ch1:
+    proc.on_midi(libremidi::message{0xB0, 101, 0x00}); // CC101=0 on ch1
+    proc.on_midi(libremidi::message{0xB0, 100, 0x06}); // CC100=6 on ch1
+    REQUIRE_FALSE(called);
+    proc.on_midi(libremidi::message{0xB0, 6, 7}); // CC6=7 -> 7 member channels
+    REQUIRE(called);
+
+    auto* zc = libremidi::get_if<mpe::zone_configured>(&received);
+    REQUIRE(zc != nullptr);
+    REQUIRE(zc->zone == mpe::zone_type::lower);
+    REQUIRE(zc->num_member_channels == 7);
+
+    // Zone should now be active
+    REQUIRE(proc.lower_zone.num_member_channels == 7);
+  }
+}
+
+TEST_CASE("MPE note on/off routing", "[mpe]")
+{
+  using mpe = libremidi::mpe_protocol;
+
+  std::vector<mpe::event_variant> events;
+  libremidi::mpe_processor proc{{
+      .midi_out = [](libremidi::message&&) {},
+      .on_event = [&](const auto& v) { events.push_back(v); },
+      .lower_zone = {mpe::zone_type::lower, 1, 14, 2, 48}, // Ch2-15 as members
+  }};
+
+  SECTION("note on member channel emits note_on")
+  {
+    proc.on_midi(libremidi::message{0x91, 60, 100}); // Note On ch2
+    REQUIRE(events.size() == 1);
+    auto* ev = libremidi::get_if<mpe::note_on>(&events[0]);
+    REQUIRE(ev != nullptr);
+    REQUIRE(ev->zone == mpe::zone_type::lower);
+    REQUIRE(ev->channel == 2);
+    REQUIRE(ev->note == 60);
+    REQUIRE(ev->velocity == 100);
+  }
+
+  SECTION("note off member channel emits note_off")
+  {
+    proc.on_midi(libremidi::message{0x91, 60, 100}); // Note On
+    proc.on_midi(libremidi::message{0x81, 60, 64});   // Note Off ch2
+    REQUIRE(events.size() == 2);
+    auto* ev = libremidi::get_if<mpe::note_off>(&events[1]);
+    REQUIRE(ev != nullptr);
+    REQUIRE(ev->channel == 2);
+    REQUIRE(ev->note == 60);
+    REQUIRE(ev->velocity == 64);
+  }
+
+  SECTION("note on velocity 0 treated as note off velocity 64")
+  {
+    proc.on_midi(libremidi::message{0x91, 60, 100}); // Note On
+    proc.on_midi(libremidi::message{0x91, 60, 0});    // Note On vel=0 -> Note Off
+    REQUIRE(events.size() == 2);
+    auto* ev = libremidi::get_if<mpe::note_off>(&events[1]);
+    REQUIRE(ev != nullptr);
+    REQUIRE(ev->velocity == 64);
+  }
+
+  SECTION("notes on manager channel are ignored")
+  {
+    proc.on_midi(libremidi::message{0x90, 60, 100}); // Note On ch1 (manager)
+    REQUIRE(events.empty());
+  }
+
+  SECTION("messages on unassigned channels are ignored")
+  {
+    // With lower zone Ch1-15, Ch16 is not in any zone
+    // (upper zone is inactive)
+    proc.on_midi(libremidi::message{0x9F, 60, 100}); // Note On ch16
+    REQUIRE(events.empty());
+  }
+}
+
+TEST_CASE("MPE per-note expression", "[mpe]")
+{
+  using mpe = libremidi::mpe_protocol;
+
+  std::vector<mpe::event_variant> events;
+  libremidi::mpe_processor proc{{
+      .midi_out = [](libremidi::message&&) {},
+      .on_event = [&](const auto& v) { events.push_back(v); },
+      .lower_zone = {mpe::zone_type::lower, 1, 14, 2, 48},
+  }};
+
+  // Start a note on ch2
+  proc.on_midi(libremidi::message{0x91, 60, 100});
+  events.clear();
+
+  SECTION("pitch bend on member channel emits note_pitch_bend")
+  {
+    proc.on_midi(libremidi::message{0xE1, 0x00, 0x60}); // Pitch Bend ch2
+    REQUIRE(events.size() == 1);
+    auto* ev = libremidi::get_if<mpe::note_pitch_bend>(&events[0]);
+    REQUIRE(ev != nullptr);
+    REQUIRE(ev->channel == 2);
+    REQUIRE(ev->value == (0x60 * 128 + 0x00));
+  }
+
+  SECTION("CC74 on member channel emits note_timbre")
+  {
+    proc.on_midi(libremidi::message{0xB1, 74, 100}); // CC74 on ch2
+    REQUIRE(events.size() == 1);
+    auto* ev = libremidi::get_if<mpe::note_timbre>(&events[0]);
+    REQUIRE(ev != nullptr);
+    REQUIRE(ev->channel == 2);
+    REQUIRE(ev->value == 100);
+  }
+
+  SECTION("channel pressure on member channel emits note_pressure")
+  {
+    proc.on_midi(libremidi::message{0xD1, 80}); // Aftertouch ch2
+    REQUIRE(events.size() == 1);
+    auto* ev = libremidi::get_if<mpe::note_pressure>(&events[0]);
+    REQUIRE(ev != nullptr);
+    REQUIRE(ev->channel == 2);
+    REQUIRE(ev->value == 80);
+  }
+
+  SECTION("note state is updated with expression values")
+  {
+    proc.on_midi(libremidi::message{0xE1, 0x00, 0x60}); // PB
+    proc.on_midi(libremidi::message{0xB1, 74, 100});      // CC74
+    proc.on_midi(libremidi::message{0xD1, 80});            // AT
+
+    REQUIRE(proc.note_count == 1);
+    REQUIRE(proc.notes[0].pitch_bend == (0x60 * 128));
+    REQUIRE(proc.notes[0].timbre == 100);
+    REQUIRE(proc.notes[0].pressure == 80);
+  }
+}
+
+TEST_CASE("MPE zone-wide expression", "[mpe]")
+{
+  using mpe = libremidi::mpe_protocol;
+
+  std::vector<mpe::event_variant> events;
+  libremidi::mpe_processor proc{{
+      .midi_out = [](libremidi::message&&) {},
+      .on_event = [&](const auto& v) { events.push_back(v); },
+      .lower_zone = {mpe::zone_type::lower, 1, 14, 2, 48},
+  }};
+
+  SECTION("pitch bend on manager channel emits zone_pitch_bend")
+  {
+    proc.on_midi(libremidi::message{0xE0, 0x00, 0x40}); // PB ch1, center
+    REQUIRE(events.size() == 1);
+    auto* ev = libremidi::get_if<mpe::zone_pitch_bend>(&events[0]);
+    REQUIRE(ev != nullptr);
+    REQUIRE(ev->zone == mpe::zone_type::lower);
+    REQUIRE(ev->value == 8192);
+  }
+
+  SECTION("CC74 on manager channel emits zone_timbre")
+  {
+    proc.on_midi(libremidi::message{0xB0, 74, 64}); // CC74 ch1
+    REQUIRE(events.size() == 1);
+    auto* ev = libremidi::get_if<mpe::zone_timbre>(&events[0]);
+    REQUIRE(ev != nullptr);
+    REQUIRE(ev->value == 64);
+  }
+
+  SECTION("channel pressure on manager emits zone_pressure")
+  {
+    proc.on_midi(libremidi::message{0xD0, 90}); // AT ch1
+    REQUIRE(events.size() == 1);
+    auto* ev = libremidi::get_if<mpe::zone_pressure>(&events[0]);
+    REQUIRE(ev != nullptr);
+    REQUIRE(ev->value == 90);
+  }
+
+  SECTION("sustain pedal CC64 on manager emits zone_control_change")
+  {
+    proc.on_midi(libremidi::message{0xB0, 64, 127}); // CC64 ch1
+    REQUIRE(events.size() == 1);
+    auto* ev = libremidi::get_if<mpe::zone_control_change>(&events[0]);
+    REQUIRE(ev != nullptr);
+    REQUIRE(ev->cc == 64);
+    REQUIRE(ev->value == 127);
+  }
+
+  SECTION("program change on manager emits zone_program_change")
+  {
+    proc.on_midi(libremidi::message{0xC0, 5}); // PC ch1
+    REQUIRE(events.size() == 1);
+    auto* ev = libremidi::get_if<mpe::zone_program_change>(&events[0]);
+    REQUIRE(ev != nullptr);
+    REQUIRE(ev->program == 5);
+  }
+}
+
+TEST_CASE("MPE channel allocation", "[mpe]")
+{
+  using mpe = libremidi::mpe_protocol;
+
+  std::vector<libremidi::message> sent;
+  libremidi::mpe_processor proc{{
+      .midi_out = [&](libremidi::message&& m) { sent.push_back(std::move(m)); },
+      .on_event = [](auto&&) {},
+      .lower_zone = {mpe::zone_type::lower, 1, 3, 2, 48}, // Ch2-4 as members
+  }};
+
+  SECTION("allocates different channels for different notes")
+  {
+    uint8_t ch1 = proc.send_note_on(mpe::zone_type::lower, 60, 100);
+    uint8_t ch2 = proc.send_note_on(mpe::zone_type::lower, 64, 100);
+    uint8_t ch3 = proc.send_note_on(mpe::zone_type::lower, 67, 100);
+    REQUIRE(ch1 >= 2);
+    REQUIRE(ch1 <= 4);
+    REQUIRE(ch2 >= 2);
+    REQUIRE(ch2 <= 4);
+    REQUIRE(ch3 >= 2);
+    REQUIRE(ch3 <= 4);
+    // All three should be different
+    REQUIRE(ch1 != ch2);
+    REQUIRE(ch2 != ch3);
+    REQUIRE(ch1 != ch3);
+  }
+
+  SECTION("reuses channel after note off")
+  {
+    uint8_t ch1 = proc.send_note_on(mpe::zone_type::lower, 60, 100);
+    proc.send_note_on(mpe::zone_type::lower, 64, 100);
+    proc.send_note_on(mpe::zone_type::lower, 67, 100);
+
+    // Release note on ch1
+    proc.send_note_off(ch1, 60, 64);
+
+    // Next note should get ch1 back (only free channel)
+    uint8_t ch4 = proc.send_note_on(mpe::zone_type::lower, 72, 100);
+    REQUIRE(ch4 == ch1);
+  }
+
+  SECTION("prefers channel that had same note number")
+  {
+    uint8_t ch1 = proc.send_note_on(mpe::zone_type::lower, 60, 100);
+    uint8_t ch2 = proc.send_note_on(mpe::zone_type::lower, 64, 100);
+
+    // Release both
+    proc.send_note_off(ch1, 60, 64);
+    proc.send_note_off(ch2, 64, 64);
+
+    // Play note 60 again - should prefer ch1 since it last had note 60
+    uint8_t ch3 = proc.send_note_on(mpe::zone_type::lower, 60, 100);
+    REQUIRE(ch3 == ch1);
+  }
+
+  SECTION("returns 0 for inactive zone")
+  {
+    uint8_t ch = proc.send_note_on(mpe::zone_type::upper, 60, 100);
+    REQUIRE(ch == 0);
+  }
+}
+
+TEST_CASE("MPE zone overlap", "[mpe]")
+{
+  using mpe = libremidi::mpe_protocol;
+
+  std::vector<mpe::event_variant> events;
+  libremidi::mpe_processor proc{{
+      .midi_out = [](libremidi::message&&) {},
+      .on_event = [&](const auto& v) { events.push_back(v); },
+      .lower_zone = {mpe::zone_type::lower, 1, 7, 2, 48},  // Ch2-8
+      .upper_zone = {mpe::zone_type::upper, 16, 5, 2, 48},  // Ch11-15
+  }};
+
+  SECTION("MCM causing overlap deactivates other zone")
+  {
+    // Configure lower zone with 14 members (Ch2-15) - overlaps with upper
+    proc.on_midi(libremidi::message{0xB0, 101, 0x00}); // RPN MSB
+    proc.on_midi(libremidi::message{0xB0, 100, 0x06}); // RPN LSB
+    proc.on_midi(libremidi::message{0xB0, 6, 14});      // Data Entry = 14 members
+
+    // Should have two events: upper zone deactivated, lower zone configured
+    REQUIRE(events.size() == 2);
+
+    auto* upper_deact = libremidi::get_if<mpe::zone_configured>(&events[0]);
+    REQUIRE(upper_deact != nullptr);
+    REQUIRE(upper_deact->zone == mpe::zone_type::upper);
+    REQUIRE(upper_deact->num_member_channels == 0);
+
+    auto* lower_conf = libremidi::get_if<mpe::zone_configured>(&events[1]);
+    REQUIRE(lower_conf != nullptr);
+    REQUIRE(lower_conf->zone == mpe::zone_type::lower);
+    REQUIRE(lower_conf->num_member_channels == 14);
+
+    REQUIRE(proc.upper_zone.num_member_channels == 0);
+    REQUIRE(proc.lower_zone.num_member_channels == 14);
+  }
+}
+
+TEST_CASE("MPE PB sensitivity parsing", "[mpe]")
+{
+  using mpe = libremidi::mpe_protocol;
+
+  std::vector<mpe::event_variant> events;
+  libremidi::mpe_processor proc{{
+      .midi_out = [](libremidi::message&&) {},
+      .on_event = [&](const auto& v) { events.push_back(v); },
+      .lower_zone = {mpe::zone_type::lower, 1, 7, 2, 48}, // Ch2-8
+  }};
+
+  SECTION("PB sensitivity on member channel")
+  {
+    proc.on_midi(libremidi::message{0xB1, 101, 0x00}); // RPN MSB on ch2
+    proc.on_midi(libremidi::message{0xB1, 100, 0x00}); // RPN LSB (PB sensitivity)
+    proc.on_midi(libremidi::message{0xB1, 6, 24});      // Data Entry = 24 semitones
+    REQUIRE(events.size() == 1);
+
+    auto* ev = libremidi::get_if<mpe::pb_sensitivity_changed>(&events[0]);
+    REQUIRE(ev != nullptr);
+    REQUIRE(ev->zone == mpe::zone_type::lower);
+    REQUIRE(ev->channel == 2);
+    REQUIRE(ev->semitones == 24);
+    REQUIRE_FALSE(ev->is_manager);
+    REQUIRE(proc.lower_zone.member_pb_sensitivity == 24);
+  }
+
+  SECTION("PB sensitivity on manager channel")
+  {
+    proc.on_midi(libremidi::message{0xB0, 101, 0x00}); // RPN MSB on ch1
+    proc.on_midi(libremidi::message{0xB0, 100, 0x00}); // RPN LSB
+    proc.on_midi(libremidi::message{0xB0, 6, 12});      // Data Entry = 12 semitones
+    REQUIRE(events.size() == 1);
+
+    auto* ev = libremidi::get_if<mpe::pb_sensitivity_changed>(&events[0]);
+    REQUIRE(ev != nullptr);
+    REQUIRE(ev->is_manager);
+    REQUIRE(ev->semitones == 12);
+    REQUIRE(proc.lower_zone.manager_pb_sensitivity == 12);
+  }
+}
+
+TEST_CASE("MPE processor output", "[mpe]")
+{
+  using mpe = libremidi::mpe_protocol;
+
+  std::vector<libremidi::message> sent;
+  libremidi::mpe_processor proc{{
+      .midi_out = [&](libremidi::message&& m) { sent.push_back(std::move(m)); },
+      .on_event = [](auto&&) {},
+      .lower_zone = {mpe::zone_type::lower, 1, 7, 2, 48},
+  }};
+
+  SECTION("send_note_on sends Note On on allocated channel")
+  {
+    uint8_t ch = proc.send_note_on(mpe::zone_type::lower, 60, 100);
+    REQUIRE(ch >= 2);
+    REQUIRE(ch <= 8);
+    REQUIRE(sent.size() == 1);
+    REQUIRE(sent[0].get_message_type() == libremidi::message_type::NOTE_ON);
+    REQUIRE(sent[0].get_channel() == ch);
+    REQUIRE(sent[0][1] == 60);
+    REQUIRE(sent[0][2] == 100);
+  }
+
+  SECTION("send_zone_pitch_bend sends on manager channel")
+  {
+    proc.send_zone_pitch_bend(mpe::zone_type::lower, 8192);
+    REQUIRE(sent.size() == 1);
+    REQUIRE(sent[0].get_message_type() == libremidi::message_type::PITCH_BEND);
+    REQUIRE(sent[0].get_channel() == 1);
+  }
+
+  SECTION("send_zone_control sends CC on manager channel")
+  {
+    proc.send_zone_control(mpe::zone_type::lower, 64, 127); // Sustain
+    REQUIRE(sent.size() == 1);
+    REQUIRE(sent[0].get_message_type() == libremidi::message_type::CONTROL_CHANGE);
+    REQUIRE(sent[0].get_channel() == 1);
+    REQUIRE(sent[0][1] == 64);
+    REQUIRE(sent[0][2] == 127);
+  }
+
+  SECTION("send_zone_program sends Program Change on manager")
+  {
+    proc.send_zone_program(mpe::zone_type::lower, 5);
+    REQUIRE(sent.size() == 1);
+    REQUIRE(sent[0].get_message_type() == libremidi::message_type::PROGRAM_CHANGE);
+    REQUIRE(sent[0].get_channel() == 1);
+    REQUIRE(sent[0][1] == 5);
+  }
+}
+
+TEST_CASE("MPE roundtrip: build MCM then parse", "[mpe]")
+{
+  using mpe = libremidi::mpe_protocol;
+
+  std::vector<mpe::event_variant> events;
+  libremidi::mpe_processor proc{{
+      .midi_out = [](libremidi::message&&) {},
+      .on_event = [&](const auto& v) { events.push_back(v); },
+  }};
+
+  // Build MCM for lower zone with 10 members
+  auto msgs = mpe::make_mcm(mpe::zone_type::lower, 10);
+  for (auto& m : msgs)
+    proc.on_midi(m);
+
+  // Should detect MCM and configure zone
+  auto* zc = libremidi::get_if<mpe::zone_configured>(&events.back());
+  REQUIRE(zc != nullptr);
+  REQUIRE(zc->zone == mpe::zone_type::lower);
+  REQUIRE(zc->num_member_channels == 10);
+  REQUIRE(proc.lower_zone.num_member_channels == 10);
+
+  // Now send a note on a member channel and parse it
+  events.clear();
+  auto note_msg = mpe::make_note_on(2, 60, 100);
+  proc.on_midi(note_msg);
+
+  auto* no = libremidi::get_if<mpe::note_on>(&events.back());
+  REQUIRE(no != nullptr);
+  REQUIRE(no->note == 60);
+  REQUIRE(no->velocity == 100);
+}
+
+TEST_CASE("MPE invalid member channel counts", "[mpe]")
+{
+  using mpe = libremidi::mpe_protocol;
+
+  std::vector<mpe::event_variant> events;
+  std::vector<libremidi::message> sent;
+  libremidi::mpe_processor proc{{
+      .midi_out = [&](libremidi::message&& m) { sent.push_back(std::move(m)); },
+      .on_event = [&](const auto& v) { events.push_back(v); },
+      .lower_zone = {mpe::zone_type::lower, 1, 7, 2, 48},
+  }};
+
+  SECTION("received counts above 15 are ignored")
+  {
+    for (int channel : {0, 15})
+    {
+      for (int count : {16, 100, 127})
+      {
+        const auto status = static_cast<unsigned char>(0xB0 | channel);
+        proc.on_midi(libremidi::message{status, 101, 0});
+        proc.on_midi(libremidi::message{status, 100, 6});
+        proc.on_midi(libremidi::message{status, 6, static_cast<unsigned char>(count)});
+      }
+    }
+    REQUIRE(events.empty());
+    REQUIRE(proc.lower_zone.num_member_channels == 7);
+    REQUIRE(proc.upper_zone.num_member_channels == 0);
+  }
+
+  SECTION("requested counts are limited to 15")
+  {
+    proc.configure_zone(mpe::zone_type::lower, 200);
+    REQUIRE(proc.lower_zone.num_member_channels == 15);
+    REQUIRE(sent[2][2] == 15);
+    proc.deactivate_zone(mpe::zone_type::lower);
+    REQUIRE(proc.lower_zone.num_member_channels == 0);
+  }
+}
+
+TEST_CASE("MPE expression sent before the note", "[mpe]")
+{
+  using mpe = libremidi::mpe_protocol;
+
+  std::vector<libremidi::message> sent;
+  libremidi::mpe_processor proc{{
+      .midi_out = [&](libremidi::message&& m) { sent.push_back(std::move(m)); },
+      .on_event = [](auto&&) {},
+      .lower_zone = {mpe::zone_type::lower, 1, 7, 2, 48},
+  }};
+
+  SECTION("received expression applies to the next note")
+  {
+    proc.on_midi(libremidi::message{0xE1, 0x00, 0x60});
+    proc.on_midi(libremidi::message{0xB1, 74, 100});
+    proc.on_midi(libremidi::message{0xD1, 80});
+    proc.on_midi(libremidi::message{0x91, 60, 100});
+    proc.on_midi(libremidi::message{0x92, 64, 100});
+
+    REQUIRE(proc.note_count == 2);
+    REQUIRE(proc.notes[0].pitch_bend == 0x60 * 128);
+    REQUIRE(proc.notes[0].timbre == 100);
+    REQUIRE(proc.notes[0].pressure == 80);
+    // Other channels are not affected
+    REQUIRE(proc.notes[1].pitch_bend == 8192);
+    REQUIRE(proc.notes[1].timbre == 0);
+    REQUIRE(proc.notes[1].pressure == 0);
+  }
+
+  SECTION("send_note_on sends the initial expression first")
+  {
+    const auto ch = proc.send_note_on(
+        mpe::zone_type::lower, 60, 100, {.pitch_bend = 9000, .timbre = 70, .pressure = 30});
+    REQUIRE(sent.size() == 4);
+    REQUIRE(sent[0].get_message_type() == libremidi::message_type::PITCH_BEND);
+    REQUIRE(sent[0][2] * 128 + sent[0][1] == 9000);
+    REQUIRE(sent[1].get_message_type() == libremidi::message_type::CONTROL_CHANGE);
+    REQUIRE(sent[1][1] == 74);
+    REQUIRE(sent[1][2] == 70);
+    REQUIRE(sent[2].get_message_type() == libremidi::message_type::AFTERTOUCH);
+    REQUIRE(sent[2][1] == 30);
+    REQUIRE(sent[3].get_message_type() == libremidi::message_type::NOTE_ON);
+    for (const auto& m : sent)
+      REQUIRE(m.get_channel() == ch);
+  }
+}
+
+TEST_CASE("MPE NRPN data entry is not taken for an RPN", "[mpe]")
+{
+  using mpe = libremidi::mpe_protocol;
+
+  std::vector<mpe::event_variant> events;
+  libremidi::mpe_processor proc{{
+      .midi_out = [](libremidi::message&&) {},
+      .on_event = [&](const auto& v) { events.push_back(v); },
+  }};
+  for (const auto& m : mpe::make_mcm(mpe::zone_type::lower, 7))
+    proc.on_midi(m);
+
+  SECTION("after an MCM")
+  {
+    proc.on_midi(libremidi::message{0xB0, 99, 1});
+    proc.on_midi(libremidi::message{0xB0, 98, 8});
+    proc.on_midi(libremidi::message{0xB0, 6, 3});
+    REQUIRE(proc.lower_zone.num_member_channels == 7);
+  }
+
+  SECTION("after a pitch bend sensitivity")
+  {
+    for (const auto& m : mpe::make_pitch_bend_sensitivity(2, 24))
+      proc.on_midi(m);
+    proc.on_midi(libremidi::message{0xB1, 99, 1});
+    proc.on_midi(libremidi::message{0xB1, 98, 8});
+    proc.on_midi(libremidi::message{0xB1, 6, 3});
+    REQUIRE(proc.lower_zone.member_pb_sensitivity == 24);
+  }
+
+  SECTION("a repeated MCM only emits zone_configured")
+  {
+    events.clear();
+    for (const auto& m : mpe::make_mcm(mpe::zone_type::lower, 7))
+      proc.on_midi(m);
+    REQUIRE(events.size() == 1);
+    REQUIRE(libremidi::get_if<mpe::zone_configured>(&events[0]) != nullptr);
+  }
+}
+
+TEST_CASE("MPE notes do not stay tracked", "[mpe]")
+{
+  using mpe = libremidi::mpe_protocol;
+
+  std::vector<mpe::event_variant> events;
+  libremidi::mpe_processor proc{{
+      .midi_out = [](libremidi::message&&) {},
+      .on_event = [&](const auto& v) { events.push_back(v); },
+      .lower_zone = {mpe::zone_type::lower, 1, 7, 2, 48},
+      .upper_zone = {mpe::zone_type::upper, 16, 5, 2, 48},
+  }};
+  proc.on_midi(libremidi::message{0x91, 60, 100}); // ch2, lower
+  proc.on_midi(libremidi::message{0x97, 64, 100}); // ch8, lower
+  proc.on_midi(libremidi::message{0x9E, 67, 100}); // ch15, upper
+  REQUIRE(proc.note_count == 3);
+  events.clear();
+
+  SECTION("deactivating a zone")
+  {
+    proc.deactivate_zone(mpe::zone_type::lower);
+    REQUIRE(proc.note_count == 1);
+    REQUIRE(proc.notes[0].channel == 15);
+  }
+
+  SECTION("shrinking a zone")
+  {
+    proc.configure_zone(mpe::zone_type::lower, 3);
+    REQUIRE(proc.note_count == 1);
+    REQUIRE(proc.notes[0].channel == 15);
+  }
+
+  SECTION("all notes off, all sound off on the manager channel")
+  {
+    const auto cc = GENERATE(120, 123);
+    proc.on_midi(libremidi::message{0xB0, static_cast<unsigned char>(cc), 0});
+    REQUIRE(proc.note_count == 1);
+    REQUIRE(proc.notes[0].channel == 15);
+    REQUIRE(events.size() == 3);
+    REQUIRE(libremidi::get_if<mpe::note_off>(&events[0]) != nullptr);
+    REQUIRE(libremidi::get_if<mpe::note_off>(&events[1]) != nullptr);
+    REQUIRE(libremidi::get_if<mpe::zone_control_change>(&events[2]) != nullptr);
+  }
+
+  SECTION("all notes off on a member channel")
+  {
+    proc.on_midi(libremidi::message{0xB1, 123, 0});
+    REQUIRE(proc.note_count == 2);
+    REQUIRE(events.size() == 1);
+    auto* ev = libremidi::get_if<mpe::note_off>(&events[0]);
+    REQUIRE(ev != nullptr);
+    REQUIRE(ev->channel == 2);
+    REQUIRE(ev->note == 60);
+  }
+}
+
+TEST_CASE("MPE channel sharing", "[mpe]")
+{
+  using mpe = libremidi::mpe_protocol;
+
+  libremidi::mpe_processor proc{{
+      .midi_out = [](libremidi::message&&) {},
+      .on_event = [](auto&&) {},
+      .lower_zone = {mpe::zone_type::lower, 1, 3, 2, 48},
+  }};
+
+  SECTION("extra notes are spread over the channels")
+  {
+    std::array<int, 17> count{};
+    for (uint8_t i = 0; i < 9; ++i)
+      count[proc.send_note_on(mpe::zone_type::lower, 60 + i, 100)]++;
+    REQUIRE(count[2] == 3);
+    REQUIRE(count[3] == 3);
+    REQUIRE(count[4] == 3);
+  }
+
+  SECTION("received note offs do not free the channels of sent notes")
+  {
+    const auto ch = proc.send_note_on(mpe::zone_type::lower, 60, 100);
+    proc.on_midi(mpe::make_note_off(ch, 72, 0));
+    proc.on_midi(mpe::make_note_on(ch, 72, 0));
+    REQUIRE(proc.channels[ch - 1].active_note_count == 1);
+    REQUIRE(proc.send_note_on(mpe::zone_type::lower, 60, 100) != ch);
   }
 }
