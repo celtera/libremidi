@@ -108,6 +108,14 @@ add_test(NAME midi_timing_test COMMAND midi_timing_test)
 add_test(NAME rawio_test COMMAND rawio_test)
 add_test(NAME observer_filters_test COMMAND observer_filters_test)
 
+# Skips when no JACK server is reachable.
+if(LIBREMIDI_HAS_JACK)
+  add_executable(jack_observer_ump_test tests/integration/jack_observer_ump.cpp)
+  target_link_libraries(jack_observer_ump_test PRIVATE libremidi Catch2::Catch2WithMain)
+  add_test(NAME jack_observer_ump_test COMMAND jack_observer_ump_test)
+  set_tests_properties(jack_observer_ump_test PROPERTIES SKIP_RETURN_CODE 4)
+endif()
+
 if(LIBREMIDI_HAS_COREMIDI)
   add_executable(coremidi_observer_test tests/integration/coremidi_observer.cpp)
   target_link_libraries(coremidi_observer_test PRIVATE libremidi Catch2::Catch2WithMain)
