@@ -46,27 +46,31 @@ WinMIDI targets the [in-box Windows MIDI Services API](https://microsoft.github.
 
 ### Runtime
 
-libremidi neither installs nor deploys `Windows.Devices.Midi2.dll`. Until Windows ships it, no system has it: deploy the DLL from the `Windows.Devices.Midi2` NuGet package (`runtimes/win-<arch>/native`) next to your executable. The loader looks in the directory of the executable and in the system directory, not in the directory of the DLL that contains libremidi: a plug-in cannot bring its own copy, the host application has to provide it.
+libremidi neither installs nor deploys `Windows.Devices.Midi2.dll`. Until Windows ships it, no system has it: deploy `Windows.Devices.Midi2.dll` and `Windows.Devices.Midi2.pri` from the `Windows.Devices.Midi2` NuGet package (`runtimes/win-<arch>/native`) next to your executable. The `.pri` file holds the resources of the DLL and must be installed with it. The loader looks in the directory of the executable and in the system directory, not in the directory of the DLL that contains libremidi: a plug-in cannot bring its own copy, the host application has to provide it.
 
-Without the runtime the backend reports itself as unavailable and is skipped by automatic selection.
+Microsoft attaches conditions to shipping a preview runtime, among them being able to update your application, telling your customers that it contains a preview, and not deploying it below Windows 11 25H2. Read the notes of [the release you deploy](https://github.com/microsoft/MIDI/releases) first.
+
+Without the runtime, or when the user has put Windows in Legacy MIDI API mode, the backend reports itself as unavailable and is skipped by automatic selection.
 
 ### Availability and selection
 
-- `libremidi::available_ump_apis()` and the default configuration helpers only check that the runtime is present. They never start the MIDI service.
+- `libremidi::available_ump_apis()` and the default configuration helpers only check that the runtime is present and that Windows is not in Legacy MIDI API mode. They never start the MIDI service.
 - Constructing a `midi_in`, `midi_out` or `observer` for this backend starts the service if needed, which can take a few seconds the first time.
 - Initialize the caller's WinRT or COM apartment before either of them. On a thread that did not, the check leaves the process with an implicit multi-threaded apartment.
-- `midi2::in_default_configuration()`, `out_default_configuration()`, `observer_default_configuration()` and the `midi1::` ones give the platform's preferred backend when it is compiled in and available, and otherwise let the constructor pick the first backend that works.
+- `midi2::in_default_configuration()`, `out_default_configuration()`, `observer_default_configuration()` and the `midi1::` ones give the platform's preferred backend when it is compiled in and available. Otherwise the `midi2::` ones give the preferred MIDI 1 backend (WinMM here) for inputs, outputs and observers alike, and failing that the constructor picks the first backend that works.
+- Automatic selection only takes the network and raw I/O backends when no other backend can be used.
+- The service can still fail to start after these checks. The default configuration has then already chosen this backend: the object reports an error and does nothing, as with an explicit request. Construct it again with `API::UNSPECIFIED` to use another backend.
 - A backend requested explicitly, through a `libremidi::API` value or one of its configuration types, is never replaced by another one: when it cannot be used, the `on_error` callback is called and the object does nothing (`get_current_api()` is `API::DUMMY`). The C API returns `-ENOTSUP` from the `*_new` function instead.
 
 ### Building
 
-CMake generates the API projection from the pinned `Windows.Devices.Midi2 0.99.92-preview.11` NuGet package (about 100 MB, downloaded at configure time). If the download fails, a warning is printed and libremidi is built without this backend.
+CMake generates the API projection from the pinned `Windows.Devices.Midi2 0.99.92-preview.11` NuGet package (about 100 MB, downloaded at configure time). Microsoft has published newer packages since: an application built against this one also runs with a newer runtime, so deploy the version that [Microsoft currently recommends](https://github.com/microsoft/MIDI/releases). If the download fails, a warning is printed and libremidi is built without this backend.
 
 | CMake variable | Role |
 |---|---|
 | `LIBREMIDI_NO_WINMIDI=ON` | Disables the backend. |
 | `LIBREMIDI_DOWNLOAD_CPPWINRT=OFF` | Forbids the download. The backend is then only built with `LIBREMIDI_WINMIDI_HEADERS_ZIP`. |
-| `LIBREMIDI_WINMIDI_HEADERS_ZIP` | Path of a local copy of the NuGet package, for offline builds. |
+| `LIBREMIDI_WINMIDI_HEADERS_ZIP` | Path of a local copy of the `Windows.Devices.Midi2` NuGet package, for offline builds. Packages of the former out-of-box SDK (`Microsoft.Windows.Devices.Midi2`) are refused. |
 | `CPPWINRT_PATH` | Directory of the C++/WinRT base headers (`winrt/base.h`). Found in the Windows SDK or in the toolchain (MSYS2) by default. |
 | `CPPWINRT_TOOL` | The `cppwinrt` generator. It must be the release that produced the headers in `CPPWINRT_PATH`. |
 
