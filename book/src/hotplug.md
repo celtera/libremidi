@@ -35,9 +35,9 @@ after its device interface: if that scan finds no change, two more follow,
 An idle observer is not entirely quiet. WinMM can also change without any
 notification, so the worker rechecks each subscribed direction every
 `winmm_observer_configuration::poll_period`, and at most every two seconds:
-a longer `poll_period` spaces these rechecks out, a shorter one does not bring
-them closer. Only the initial notifications, if requested, run on the
-constructing thread.
+a longer `poll_period` spaces these rechecks out, up to 24 hours, and a shorter
+one does not bring them closer. Only the initial notifications, if requested,
+run on the constructing thread.
 
 On older Windows, in a build that targets Windows XP, or if registration or
 waiting for the notifications fails, the worker compares full snapshots at

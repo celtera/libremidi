@@ -157,6 +157,7 @@ static_assert(worker::reconcile_period(20ms) == 2s, "fast polls must not speed u
 static_assert(worker::reconcile_period(2s) == 2s);
 static_assert(worker::reconcile_period(10s) == 10s, "reconciliation outpaces a slow poll_period");
 static_assert(worker::reconcile_period(1h) == 1h);
+static_assert(worker::reconcile_period(std::chrono::milliseconds::max()) == 24h);
 
 static auto since(std::chrono::steady_clock::time_point start)
 {

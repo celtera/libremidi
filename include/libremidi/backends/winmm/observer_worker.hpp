@@ -165,9 +165,10 @@ public:
 
   // WinMM can also change without any notification. Quiet directions are
   // rechecked at this period, never more often than the application asked for.
+  // Bounded, as adding e.g. milliseconds::max() to a time point overflows.
   static constexpr milliseconds reconcile_period(milliseconds poll_period) noexcept
   {
-    return std::max(poll_period, milliseconds{2000});
+    return std::clamp<milliseconds>(poll_period, milliseconds{2000}, std::chrono::hours{24});
   }
 
   observer_worker(bool inputs, bool outputs)
