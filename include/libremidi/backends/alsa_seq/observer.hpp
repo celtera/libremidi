@@ -370,9 +370,8 @@ public:
   observer_threaded(libremidi::observer_configuration&& conf, ConfigurationImpl&& apiconf)
       : observer_impl<ConfigurationImpl>{std::move(conf), std::move(apiconf)}
   {
-    // init_client failed (no /dev/snd/seq, e.g. snd-seq not loaded): nothing
-    // to poll, and snd_seq_poll_descriptors(NULL, ...) segfaults.
-    if (!this->seq)
+    // A snapshot has no announce subscription and needs no polling thread.
+    if (!this->seq || !this->configuration.has_callbacks())
       return;
 
     // Create relevant descriptors
