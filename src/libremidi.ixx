@@ -56,6 +56,8 @@ module;
 #if defined(LIBREMIDI_NETWORK)
   #include <boost/asio/io_context.hpp>
   #include <boost/asio/ip/udp.hpp>
+  #include <boost/asio/ip/v6_only.hpp>
+  #include <boost/asio/steady_timer.hpp>
   #include <boost/container/small_vector.hpp>
   #include <boost/container/static_vector.hpp>
   #include <boost/endian.hpp>
@@ -143,6 +145,7 @@ module;
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <deque>
 #include <exception>
 #include <functional>
 #include <iosfwd>
@@ -154,6 +157,7 @@ module;
 #include <new>
 #include <optional>
 #include <ostream>
+#include <random>
 #include <semaphore>
 
 #if __has_include(<source_location>) && (__cpp_lib_source_location >= 201907L)
