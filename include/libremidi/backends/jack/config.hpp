@@ -23,6 +23,9 @@ struct jack_input_configuration
 {
   std::string client_name = "libremidi client";
 
+  // The process callback of a shared client runs the function given to set_process_func on every
+  // cycle. clear_process_func is optional: once the object is destroyed, that function only
+  // does nothing, and it can be dropped at any time that is safe for the client.
   jack_client_t* context{};
   std::function<void(jack_callback)> set_process_func{};
   std::function<void(int64_t)> clear_process_func{};

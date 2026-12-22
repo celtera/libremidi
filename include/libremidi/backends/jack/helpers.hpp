@@ -5,6 +5,7 @@
 #include <libremidi/detail/semaphore.hpp>
 
 #include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <cstring>
 #include <memory>
@@ -94,51 +95,66 @@ struct jack_client
 
 struct jack_helpers : jack_client
 {
+  // What the process callback needs to know whether it may touch the object.
+  // The callback given to a shared client owns it too: the client may keep calling that callback
+  // after the object is destroyed.
+  struct port_state
+  {
+    std::atomic<jack_port_t*> port{nullptr};
+    std::atomic<bool> in_cycle{false};
+    std::atomic<std::thread::id> cycle_thread{};
+    semaphore_pair_lock thread_lock;
+
+    // True in a message callback: no cycle can end while this thread waits for it.
+    bool on_cycle_thread() const noexcept
+    {
+      return cycle_thread.load() == std::this_thread::get_id();
+    }
+
+    // Once the port is null, waits for the cycle that may have read it before.
+    // Polls, so that the process callback does not have to wake anyone up.
+    void wait_for_cycle(std::chrono::steady_clock::time_point deadline) const
+    {
+      if (on_cycle_thread())
+        return;
+      while (in_cycle.load() && std::chrono::steady_clock::now() < deadline)
+        std::this_thread::sleep_for(std::chrono::microseconds(100));
+    }
+  };
+
   struct port_handle
   {
     port_handle& operator=(jack_port_t* p)
     {
-      impl.get()->store(p);
+      impl->port.store(p);
       return *this;
     }
 
-    operator jack_port_t*() const noexcept
-    {
-      if (impl)
-        return impl.get()->load();
-      return {};
-    }
+    operator jack_port_t*() const noexcept { return impl->port.load(); }
 
-    std::shared_ptr<std::atomic<jack_port_t*>> impl
-        = std::make_shared<std::atomic<jack_port_t*>>(nullptr);
+    std::shared_ptr<port_state> impl = std::make_shared<port_state>();
   } port;
 
   int64_t this_instance{};
 
-  semaphore_pair_lock thread_lock;
-
-  // An output port being closed: its buffer still has to be emptied on each cycle,
-  // or JACK hands the events of its last cycle to the connected inputs again and again.
-  std::atomic<jack_port_t*> closing_output{nullptr};
-
   // What the process callback runs on each cycle, for both kinds of client.
+  // self is only valid while the port is set: closing clears it, then waits for in_cycle.
   template <typename Self>
-  static void run_cycle(Self& self, jack_nframes_t nf)
+  static void run_cycle(port_state& state, Self* self, jack_nframes_t nf)
   {
+    state.cycle_thread.store(std::this_thread::get_id());
+
     // Read first: the requests answered at the end are the ones whose changes this cycle saw.
-    const auto request = self.thread_lock.begin_cycle();
+    const auto request = state.thread_lock.begin_cycle();
 
-    if (jack_port_t* port = self.port; port != nullptr)
-    {
-      self.process(nf);
-    }
-    else if (jack_port_t* closing = self.closing_output.load(std::memory_order_acquire))
-    {
-      if (void* buffer = self.jack.port.get_buffer(closing, nf))
-        self.jack.midi.clear_buffer(buffer);
-    }
+    // Sequentially consistent, as in do_close_port: either this cycle sees that the port
+    // is null, or the closing thread sees that this cycle is running.
+    state.in_cycle.store(true);
+    if (jack_port_t* port = state.port.load())
+      self->process(port, nf);
+    state.in_cycle.store(false);
 
-    self.thread_lock.end_cycle(request);
+    state.thread_lock.end_cycle(request);
   }
 
   jack_helpers()
@@ -163,8 +179,8 @@ struct jack_helpers : jack_client
 
       configuration.set_process_func(
           {.token = this_instance,
-           .callback = [&self](jack_nframes_t nf) -> int {
-        run_cycle(self, nf);
+           .callback = [state = this->port.impl, self = &self](jack_nframes_t nf) -> int {
+        run_cycle(*state, self, nf);
         return 0;
       }});
 
@@ -185,7 +201,8 @@ struct jack_helpers : jack_client
         }
 
         jack.set_process_callback(this->client, +[](jack_nframes_t nf, void* ctx) -> int {
-          run_cycle(*static_cast<Self*>(ctx), nf);
+          auto self = static_cast<Self*>(ctx);
+          run_cycle(*self->port.impl, self, nf);
           return 0;
         }, &self);
         jack.activate(this->client);
@@ -207,6 +224,9 @@ struct jack_helpers : jack_client
 
     if (this->client && !self.configuration.context)
       jack.client_close(this->client);
+
+    // A shared client keeps running: do not go away under a cycle that is using this object.
+    this->port.impl->wait_for_cycle(std::chrono::steady_clock::time_point::max());
 
     self.client_open_ = std::errc::not_connected;
   }
@@ -238,30 +258,34 @@ struct jack_helpers : jack_client
     return stdx::error{};
   }
 
-  stdx::error do_close_port()
+  // pending: whether an output still has messages to send
+  template <typename Pending = bool (*)()>
+  stdx::error do_close_port(Pending pending = [] { return false; })
   {
-    if (this->port == nullptr)
+    using namespace std::literals;
+
+    port_state& state = *this->port.impl;
+    jack_port_t* port_ptr = state.port.load();
+    if (port_ptr == nullptr)
       return stdx::error{};
 
-    // 1. Ensure that the next time the cycle runs it sees the port as nullptr,
-    //    and that it empties the buffer of an output instead of writing to it
-    jack_port_t* port_ptr = this->port.impl->load();
-    const bool is_output = jack.port.flags(port_ptr) & JackPortIsOutput;
-    if (is_output)
-      this->closing_output.store(port_ptr, std::memory_order_release);
-    this->port = nullptr;
-
-    // 2. Wait for a cycle that started after that
-    this->thread_lock.prepare_release_client();
-
-    // 3. Wait for the cycles that may still be emptying the buffer
-    if (is_output)
+    // 1. Let the cycles send the last messages of an output, then run once more: until its buffer
+    //    is emptied, JACK hands the last events to the connected inputs again and again.
+    if ((jack.port.flags(port_ptr) & JackPortIsOutput) && !state.on_cycle_thread())
     {
-      this->closing_output.store(nullptr, std::memory_order_release);
-      this->thread_lock.prepare_release_client();
+      const auto deadline = std::chrono::steady_clock::now() + 1s;
+      while (state.thread_lock.prepare_release_client() && pending()
+             && std::chrono::steady_clock::now() < deadline)
+        ;
+      state.thread_lock.prepare_release_client();
     }
 
-    // 4. Now we are sure that the client is not going to use the port anymore
+    // 2. Ensure that the next cycles see the port as nullptr, and wait for the current one.
+    //    Bounded, as its message callback may be waiting for something this thread holds.
+    state.port.store(nullptr);
+    state.wait_for_cycle(std::chrono::steady_clock::now() + 1s);
+
+    // 3. Now we are sure that the client is not going to use the port anymore
     int err = jack.port.unregister(this->client, port_ptr);
     return from_errc(err);
   }
@@ -324,6 +348,11 @@ public:
       else
         jack.ringbuffer.read_advance(ringbuffer, sz);
     }
+  }
+
+  bool empty() const noexcept
+  {
+    return !ringbuffer || jack.ringbuffer.read_space(ringbuffer) == 0;
   }
 
   const libjack& jack = libjack::instance();
