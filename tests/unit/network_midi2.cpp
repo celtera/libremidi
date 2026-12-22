@@ -551,6 +551,8 @@ TEST_CASE("resets and retransmit requests outside a session are answered with By
   REQUIRE(l.sent_by_host.size() == 1);
   CHECK(l.sent_by_host[0] == bye);
 
+  // That Bye is not for the session that comes now
+  l.to_client.clear();
   l.connect();
   l.client.close(l.now);
   l.run(50);
