@@ -7,7 +7,7 @@
 
 namespace
 {
-unsigned opens{}, closes{}, resets{};
+unsigned opens{}, closes{}, resets{}, warnings{};
 bool wrong_handle{};
 int device{};
 // Results of the next midiOutClose calls; success once exhausted.
@@ -38,7 +38,7 @@ MMRESULT reset_output(HMIDIOUT h)
 
 void script(std::initializer_list<MMRESULT> results)
 {
-  opens = closes = resets = 0;
+  opens = closes = resets = warnings = 0;
   close_results = results;
 }
 
@@ -68,6 +68,8 @@ int main()
 {
   using libremidi::from_mmerr;
   using libremidi::midi_out_winmm;
+  const libremidi::output_configuration warn{.on_warning = [](auto&&...) { ++warnings; }};
+  const auto conf = [&] { return libremidi::output_configuration{warn}; };
   const stdx::error ok{};
 
   script({});
@@ -97,18 +99,19 @@ int main()
   // Pending buffers: reset once, then the close succeeds.
   script({MIDIERR_STILLPLAYING});
   {
-    midi_out_winmm busy{{}, {}};
+    midi_out_winmm busy{conf(), {}};
     check(busy.do_open(0) == ok, "open");
     check(busy.close_port() == ok, "close succeeds after a reset");
     check(closes == 2 && resets == 1, "busy close: reset once, close twice");
     check(busy.do_open(0) == ok, "reopen after a busy close");
   }
   check(opens == 2 && closes == 3 && resets == 1, "busy close then reopen and destroy");
+  check(warnings == 0, "a close that succeeds after the reset is not a warning");
 
   // The reset does not help: the error is reported, the handle is not kept.
   script({MIDIERR_STILLPLAYING, MIDIERR_STILLPLAYING});
   {
-    midi_out_winmm stuck{{}, {}};
+    midi_out_winmm stuck{conf(), {}};
     check(stuck.do_open(0) == ok, "open");
     check(stuck.close_port() == from_mmerr(MIDIERR_STILLPLAYING), "still playing is reported");
     check(closes == 2 && resets == 1, "one retry only");
@@ -116,11 +119,12 @@ int main()
     check(stuck.do_open(0) == ok, "reopen after a failed close");
   }
   check(opens == 2 && closes == 3 && resets == 1, "failed busy close never closes again");
+  check(warnings == 1, "failed busy close warns once");
 
   // Any other close error: no reset, no retry, the object stays usable.
   script({MMSYSERR_NOMEM});
   {
-    midi_out_winmm broken{{}, {}};
+    midi_out_winmm broken{conf(), {}};
     check(broken.do_open(0) == ok, "open");
     check(broken.close_port() == from_mmerr(MMSYSERR_NOMEM), "close error is reported");
     check(closes == 1 && resets == 0, "no reset for other errors");
@@ -128,6 +132,7 @@ int main()
     check(broken.close_port() == ok, "close after reopen");
   }
   check(opens == 2 && closes == 2 && resets == 0, "close error: no double close");
+  check(warnings == 1, "close error warns once");
 
   script({MMSYSERR_INVALHANDLE});
   {
@@ -140,17 +145,18 @@ int main()
   // Destroyed while the driver still holds buffers.
   script({MIDIERR_STILLPLAYING});
   {
-    midi_out_winmm busy{{}, {}};
+    midi_out_winmm busy{conf(), {}};
     check(busy.do_open(0) == ok, "open");
   }
   check(closes == 2 && resets == 1, "destructor resets a busy handle once");
 
   script({MIDIERR_STILLPLAYING, MIDIERR_STILLPLAYING});
   {
-    midi_out_winmm stuck{{}, {}};
+    midi_out_winmm stuck{conf(), {}};
     check(stuck.do_open(0) == ok, "open");
   }
   check(closes == 2 && resets == 1, "destructor gives up after one retry");
+  check(warnings == 1, "a close failure in the destructor is not silent");
 
   check(!wrong_handle, "only the owned handle is closed or reset");
   if (failures == 0)

@@ -14,9 +14,11 @@ if (auto err = midiin.open_port(pi[0]); err != stdx::error{}) {
 
 On WinMM, if the driver still has queued output when `midi_out::close_port()`
 is called, the pending buffers are cancelled with `midiOutReset` and the close
-is attempted once more. The port is always closed afterwards: if the driver
-still refuses, the error (e.g. `MIDIERR_STILLPLAYING` in the WinMM error
-domain) is returned, but another port can be opened.
+is attempted once more. If the driver still refuses, the error (e.g.
+`MIDIERR_STILLPLAYING` in the WinMM error domain) is returned and a warning is
+emitted. The `midi_out` object gives the port up in any case, and can open
+another one. The driver may however keep the device open: opening the same port
+again can then fail with `MMSYSERR_ALLOCATED` until the process exits.
 
 ## Error callbacks
 
