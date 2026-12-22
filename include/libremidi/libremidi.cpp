@@ -227,22 +227,30 @@ observer_api_configuration observer_default_configuration()
 
 namespace midi2
 {
+// Without the preferred MIDI 2 backend, name the MIDI 1 one of the platform: an
+// automatic choice would prefer any other MIDI 2 backend for inputs, but not for
+// outputs and observers, and their ports could not be opened.
+LIBREMIDI_STATIC_INLINE_IMPLEMENTATION libremidi::API usable_default_api()
+{
+  return midi_any::is_available(default_api()) ? default_api() : midi1::default_api();
+}
+
 LIBREMIDI_INLINE
 input_api_configuration in_default_configuration()
 {
-  return default_configuration(default_api(), &midi_in_configuration_for);
+  return default_configuration(usable_default_api(), &midi_in_configuration_for);
 }
 
 LIBREMIDI_INLINE
 output_api_configuration out_default_configuration()
 {
-  return default_configuration(default_api(), &midi_out_configuration_for);
+  return default_configuration(usable_default_api(), &midi_out_configuration_for);
 }
 
 LIBREMIDI_INLINE
 observer_api_configuration observer_default_configuration()
 {
-  return default_configuration(default_api(), &observer_configuration_for);
+  return default_configuration(usable_default_api(), &observer_configuration_for);
 }
 }
 

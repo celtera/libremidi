@@ -41,6 +41,7 @@ struct counted_errors
 
 // A default configuration names the preferred backend exactly when it can be
 // used, and otherwise leaves the choice to the constructor.
+// For MIDI 2, "preferred" is then the preferred MIDI 1 backend.
 template <typename Configuration>
 void check_default(const Configuration& conf, libremidi::API preferred)
 {
@@ -50,18 +51,33 @@ void check_default(const Configuration& conf, libremidi::API preferred)
     CHECK(libremidi::get_if<libremidi::unspecified_configuration>(&conf));
 }
 
+libremidi::API usable_midi2_api()
+{
+  return libremidi::midi_any::is_available(libremidi::midi2::default_api())
+             ? libremidi::midi2::default_api()
+             : libremidi::midi1::default_api();
+}
+
 struct plain
 {
+  static constexpr auto API = libremidi::API::ALSA_SEQ;
   static bool available() noexcept { return true; }
 };
 struct with_service
 {
+  static constexpr auto API = libremidi::API::ALSA_SEQ;
   static inline int started = 0;
   static bool available() noexcept { return true; }
   static bool ready() noexcept { return ++started, false; }
 };
 struct throws
 {
+  static constexpr auto API = libremidi::API::ALSA_SEQ;
+  static bool available() noexcept { return true; }
+};
+struct raw
+{
+  static constexpr auto API = libremidi::API::RAW_IO_UMP;
   static bool available() noexcept { return true; }
 };
 }
@@ -78,10 +94,9 @@ TEST_CASE("default configurations fall back to automatic selection", "[selection
   check_default(libremidi::midi1::out_default_configuration(), libremidi::midi1::default_api());
   check_default(
       libremidi::midi1::observer_default_configuration(), libremidi::midi1::default_api());
-  check_default(libremidi::midi2::in_default_configuration(), libremidi::midi2::default_api());
-  check_default(libremidi::midi2::out_default_configuration(), libremidi::midi2::default_api());
-  check_default(
-      libremidi::midi2::observer_default_configuration(), libremidi::midi2::default_api());
+  check_default(libremidi::midi2::in_default_configuration(), usable_midi2_api());
+  check_default(libremidi::midi2::out_default_configuration(), usable_midi2_api());
+  check_default(libremidi::midi2::observer_default_configuration(), usable_midi2_api());
 }
 
 TEST_CASE("a preferred backend that cannot be used is not an error", "[selection]")
@@ -92,27 +107,44 @@ TEST_CASE("a preferred backend that cannot be used is not an error", "[selection
 
   counted_errors errors;
 
+  libremidi::observer_configuration obs;
+  obs.on_error = errors.callback();
+  const auto api = libremidi::observer{obs, libremidi::midi2::observer_default_configuration()}
+                       .get_current_api();
+  CHECK(api != libremidi::API::DUMMY);
+
+  // The ports of that observer can only be opened by objects of the same backend.
   libremidi::ump_input_configuration in;
   in.on_message = [](libremidi::ump&&) {};
   in.on_error = errors.callback();
   CHECK(
       libremidi::midi_in{in, libremidi::midi2::in_default_configuration()}.get_current_api()
-      != libremidi::API::DUMMY);
+      == api);
 
   libremidi::output_configuration out;
   out.on_error = errors.callback();
   CHECK(
       libremidi::midi_out{out, libremidi::midi2::out_default_configuration()}.get_current_api()
-      != libremidi::API::DUMMY);
-
-  libremidi::observer_configuration obs;
-  obs.on_error = errors.callback();
-  CHECK(
-      libremidi::observer{obs, libremidi::midi2::observer_default_configuration()}
-          .get_current_api()
-      != libremidi::API::DUMMY);
+      == api);
 
   CHECK(errors.count == 0);
+}
+
+TEST_CASE("inputs, outputs and observers find the devices of the system alike", "[selection]")
+{
+  if (libremidi::midi_any::is_available(libremidi::API::WINDOWS_MIDI_SERVICES))
+    SKIP("this would start the MIDI service");
+
+  using libremidi::midi_any::is_last_resort;
+  const bool none = is_last_resort(libremidi::observer{{}}.get_current_api());
+
+  libremidi::input_configuration in;
+  in.on_message = [](libremidi::message&&) {};
+  libremidi::ump_input_configuration ump_in;
+  ump_in.on_message = [](libremidi::ump&&) {};
+  CHECK(is_last_resort(libremidi::midi_in{in}.get_current_api()) == none);
+  CHECK(is_last_resort(libremidi::midi_in{ump_in}.get_current_api()) == none);
+  CHECK(is_last_resort(libremidi::midi_out{{}}.get_current_api()) == none);
 }
 
 TEST_CASE("an explicitly requested backend is never substituted", "[selection]")
@@ -184,6 +216,22 @@ TEST_CASE("automatic selection skips a backend that throws anything", "[selectio
   REQUIRE(result);
   CHECK(*result == 7);
   CHECK(made == 1);
+}
+
+TEST_CASE("automatic selection prefers any system backend to raw I/O", "[selection]")
+{
+  auto make = []<typename T>(T) { return std::make_unique<libremidi::API>(T::API); };
+  using libremidi::midi_any::make_first_available;
+
+  auto result = make_first_available<libremidi::API>(make, std::tuple{raw{}}, std::tuple{plain{}});
+  REQUIRE(result);
+  CHECK(*result == plain::API);
+
+  // Nothing else can be used.
+  result = make_first_available<libremidi::API>(
+      make, std::tuple{raw{}}, std::tuple{with_service{}});
+  REQUIRE(result);
+  CHECK(*result == raw::API);
 }
 
 TEST_CASE("the C API refuses a backend it cannot create", "[selection][c]")

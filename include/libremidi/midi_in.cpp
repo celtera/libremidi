@@ -97,10 +97,11 @@ make_midi_in(auto base_conf, input_api_configuration api_conf, auto backends)
 
 template <typename Conf>
 LIBREMIDI_STATIC_INLINE_IMPLEMENTATION std::unique_ptr<midi_in_api>
-make_default_midi_in(const Conf& base_conf, const auto& backends)
+make_default_midi_in(bool last_resort, const Conf& base_conf, const auto& backends)
 {
   assert(base_conf.on_message || base_conf.on_raw_data);
   return midi_any::make_first_available<midi_in_api>(
+      last_resort,
       [&]<typename T>(T) {
         return libremidi::make<typename T::midi_in>(
             Conf{base_conf}, typename T::midi_in_configuration{});
@@ -112,13 +113,17 @@ make_default_midi_in(const Conf& base_conf, const auto& backends)
 LIBREMIDI_STATIC_INLINE_IMPLEMENTATION std::unique_ptr<midi_in_api>
 make_midi1_in(const input_configuration& base_conf)
 {
-  if (auto impl = make_default_midi_in(base_conf, midi1::available_backends))
-    return impl;
+  for (bool last_resort : {false, true})
+  {
+    if (auto impl = make_default_midi_in(last_resort, base_conf, midi1::available_backends))
+      return impl;
 
-  // No MIDI 1 backend, try the MIDI 2 ones with a wrap:
-  if (auto impl = make_default_midi_in(
-          convert_midi1_to_midi2_input_configuration(base_conf), midi2::available_backends))
-    return impl;
+    // No MIDI 1 backend, try the MIDI 2 ones with a wrap:
+    if (auto impl = make_default_midi_in(
+            last_resort, convert_midi1_to_midi2_input_configuration(base_conf),
+            midi2::available_backends))
+      return impl;
+  }
 
   return std::make_unique<midi_in_dummy>(input_configuration{}, dummy_configuration{});
 }
@@ -185,12 +190,18 @@ midi_in::midi_in(const input_configuration& base_conf, const input_api_configura
 LIBREMIDI_STATIC_INLINE_IMPLEMENTATION std::unique_ptr<midi_in_api>
 make_midi2_in(const ump_input_configuration& base_conf)
 {
-  if (auto impl = make_default_midi_in(base_conf, midi2::available_backends))
-    return impl;
+  for (bool last_resort : {false, true})
+  {
+    if (auto impl = make_default_midi_in(last_resort, base_conf, midi2::available_backends))
+      return impl;
 
-  // No MIDI 2 backend, try the MIDI 1 ones with a wrap:
-  return make_default_midi_in(
-      convert_midi2_to_midi1_input_configuration(base_conf), midi1::available_backends);
+    // No MIDI 2 backend, try the MIDI 1 ones with a wrap:
+    if (auto impl = make_default_midi_in(
+            last_resort, convert_midi2_to_midi1_input_configuration(base_conf),
+            midi1::available_backends))
+      return impl;
+  }
+  return {};
 }
 
 LIBREMIDI_STATIC_INLINE_IMPLEMENTATION std::unique_ptr<midi_in_api> make_midi2_in(

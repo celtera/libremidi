@@ -243,14 +243,33 @@ inline bool is_available(libremidi::API api) noexcept
   return ret;
 }
 
+// Backends that always work but reach no device of the system: the user has to
+// provide the transport or the peer. Automatic selection only takes them when
+// there is nothing else, so that inputs, outputs and observers agree.
+constexpr bool is_last_resort(libremidi::API api) noexcept
+{
+  switch (api)
+  {
+    case libremidi::API::NETWORK:
+    case libremidi::API::NETWORK_UMP:
+    case libremidi::API::RAW_IO:
+    case libremidi::API::RAW_IO_UMP:
+    case libremidi::API::DUMMY:
+      return true;
+    default:
+      return false;
+  }
+}
+
 // Automatic selection tries backends in preference order. In particular, don't
 // activate services for later candidates once one has succeeded.
 template <typename Api, typename F, typename... Backends>
-std::unique_ptr<Api> make_first_available(F make, const Backends&... backends)
+std::unique_ptr<Api>
+make_first_available(bool last_resort, F make, const Backends&... backends)
 {
   std::unique_ptr<Api> result;
   auto try_backend = [&](auto backend) {
-    if (ready<decltype(backend)>())
+    if (is_last_resort(backend.API) == last_resort && ready<decltype(backend)>())
     {
       // Not only std::exception: backends also throw their platform's types.
       try
@@ -266,6 +285,14 @@ std::unique_ptr<Api> make_first_available(F make, const Backends&... backends)
   auto visit = [&](auto&&... b) { return (try_backend(b) || ...); };
   (void)(std::apply(visit, backends) || ...);
   return result;
+}
+
+template <typename Api, typename F, typename... Backends>
+std::unique_ptr<Api> make_first_available(F make, const Backends&... backends)
+{
+  if (auto result = make_first_available<Api>(false, make, backends...))
+    return result;
+  return make_first_available<Api>(true, make, backends...);
 }
 
 void for_input_configuration(auto f, libremidi::input_api_configuration& api_conf)
