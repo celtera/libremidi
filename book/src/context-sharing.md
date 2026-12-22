@@ -17,6 +17,9 @@ closed with the last of them. libremidi never closes a session passed in `contex
 When opening a port fails on a shared session, libremidi tries once on a new session, and
 shares that one from then on if it works: a session does not survive a restart of the MIDI
 service. Ports that were open before stay on the previous session and have to be reopened.
+This needs the open to fail: while another port is still open on the same endpoint, a new one
+can share its connection, which may still look open. After a restart of the service, close all
+the ports before opening any again.
 
 A shared connection does not survive its device: when the device is unplugged, libremidi
 disconnects it, and sending on its ports reports an error. Reopen the ports when the
@@ -43,7 +46,8 @@ Opening a port from **inside** a receive callback fails with
 opened or closed, since that operation may itself be waiting for the callback to return.
 This always happens when a callback closes the last port of an endpoint and opens it again:
 the connection is only released once the callback has returned. Open it again from another
-thread, or after the callback.
+thread, or after the callback. A module that embeds libremidi stays loaded until such a
+release is done, even if its host unloads it before that.
 
 Example:
 
