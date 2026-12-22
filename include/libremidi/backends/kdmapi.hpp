@@ -29,6 +29,10 @@ struct kdmapi_backend
   using midi_in_configuration = kdmapi::input_configuration;
   using midi_out_configuration = kdmapi::output_configuration;
   using midi_observer_configuration = kdmapi::observer_configuration;
+  using midi_endpoint = void;
+  using midi_endpoint_observer = void;
+  using midi_endpoint_configuration = void;
+  using midi_endpoint_observer_configuration = void;
   static const constexpr auto API = libremidi::API::KDMAPI;
   static const constexpr std::string_view name = "kdmapi";
   static const constexpr std::string_view display_name = "OmniMIDI (KDMAPI)";

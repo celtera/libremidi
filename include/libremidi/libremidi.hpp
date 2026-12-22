@@ -100,7 +100,8 @@ public:
   [[nodiscard]] std::vector<libremidi::output_port> get_output_ports() const noexcept;
 
   /// Get all currently available UMP endpoints
-  [[nodiscard]] std::vector<ump_endpoint_info> get_endpoints() const noexcept;
+  // FIXME once a backend implements it:
+  // [[nodiscard]] std::vector<ump_endpoint_info> get_endpoints() const noexcept;
 
 private:
   std::unique_ptr<class observer_api> m_impl;

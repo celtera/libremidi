@@ -16,6 +16,10 @@ struct backend
   using midi_in_configuration = rawio_ump_input_configuration;
   using midi_out_configuration = rawio_ump_output_configuration;
   using midi_observer_configuration = rawio_ump_observer_configuration;
+  using midi_endpoint = void;
+  using midi_endpoint_observer = void;
+  using midi_endpoint_configuration = void;
+  using midi_endpoint_observer_configuration = void;
   static const constexpr auto API = libremidi::API::RAW_IO_UMP;
   static const constexpr std::string_view name = "raw_io_ump";
   static const constexpr std::string_view display_name = "Raw I/O (UMP)";
