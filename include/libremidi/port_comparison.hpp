@@ -84,6 +84,13 @@ struct port_mostly_equal
   }
 };
 
+// Windows MIDI Services ports saved by versions that stored a block number in
+// `port` (then with client == 0): it is not the group index that `port` now is.
+inline bool has_obsolete_port_handle(const port_information& p) noexcept
+{
+  return p.api == libremidi::API::WINDOWS_MIDI_SERVICES && p.client == 0;
+}
+
 struct port_heuristic_matcher
 {
   // Configuration for weights
@@ -209,7 +216,7 @@ struct port_heuristic_matcher
     // Only check if it's not the default -1.
     // We rely on this primarily as a tie-breaker if names/hardware IDs are identical
     // (e.g. two identical controllers plugged in).
-    if (target.port != static_cast<port_handle>(-1))
+    if (target.port != static_cast<port_handle>(-1) && !has_obsolete_port_handle(target))
     {
       if (target.port == candidate.port)
       {
@@ -299,6 +306,26 @@ optimistic_serialized_port_lookup(const T& target, std::span<const T> ports)
 {
   if (ports.empty())
     return {};
+
+  if (has_obsolete_port_handle(target))
+  {
+    // The endpoint and the name of the block still identify the port. Several
+    // groups can share them: the first one is where the old versions listened.
+    std::vector<const T*> same_block;
+    for (auto& candidate : ports)
+      if (target.api == candidate.api && target.device == candidate.device
+          && target.port_name == candidate.port_name)
+        same_block.push_back(&candidate);
+    if (!same_block.empty())
+      return same_block;
+    if (auto closest = find_closest_port(target, ports); closest.found)
+      return {closest.port};
+
+    T without_handle = target;
+    without_handle.client = static_cast<client_handle>(-1);
+    without_handle.port = static_cast<port_handle>(-1);
+    return optimistic_serialized_port_lookup<T>(without_handle, ports);
+  }
 
   // 1. Look for an exact match on all fields
   std::vector<const T*> candidates;

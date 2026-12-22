@@ -1,6 +1,7 @@
 #include <libremidi/backends/winmidi/group_ports.hpp>
 #include <libremidi/detail/conversion.hpp>
 #include <libremidi/detail/ump_stream.hpp>
+#include <libremidi/port_comparison.hpp>
 
 #include <algorithm>
 #include <cstdio>
@@ -225,6 +226,49 @@ void watcher_diffs()
   CHECK((events == std::vector<std::string>{"in+0:"}));
 }
 
+void saved_ports()
+{
+  // What the versions that addressed blocks saved: the number of the block, from 1.
+  const auto old = [](unsigned number, std::string name) {
+    input_port p;
+    static_cast<port_information&>(p) = base;
+    p.client = 0;
+    p.port = number;
+    p.port_name = p.display_name = std::move(name);
+    return p;
+  };
+  const auto check = [](const group_ports& now, const input_port& saved, unsigned group) {
+    const std::span<const input_port> ports{now.inputs};
+    const auto found = optimistic_serialized_port_lookup(saved, ports);
+    CHECK(!found.empty() && found[0]->port == group);
+    const auto closest = find_closest_port(saved, ports);
+    CHECK(closest.found && closest.port->port == group);
+  };
+
+  for (const std::string prefix : {"Port ", "IF4 MIDI "})
+  {
+    const description data{{}, {{1, 0, 1, direction::Bidirectional, true, prefix + "1"},
+                                {2, 1, 1, direction::Bidirectional, true, prefix + "2"},
+                                {3, 2, 1, direction::Bidirectional, true, prefix + "3"}}};
+    const auto now = project(data);
+    for (unsigned i = 0; i < 3; ++i)
+    {
+      check(now, old(i + 1, prefix + std::to_string(i + 1)), i);
+      check(now, now.inputs[i], i); // and one saved by this version
+    }
+  }
+
+  // One block over several groups: the old versions listened to the first one.
+  const description wide{{}, {{1, 0, 4, direction::Bidirectional, true, "USB"}}};
+  check(project(wide), old(1, "USB"), 0);
+
+  // The names of the blocks can have changed too.
+  const description renamed{{{0, 0, 1, direction::Bidirectional, true, "Keys Part"},
+                             {1, 1, 1, direction::Bidirectional, true, "Drums Part"}}, {}};
+  check(project(renamed), old(1, "Keys Port"), 0);
+  check(project(renamed), old(2, "Drums Port"), 1);
+}
+
 void transports()
 {
   using enum transport_type;
@@ -290,5 +334,6 @@ int main()
   watcher_diffs();
   transports();
   group_io();
+  saved_ports();
   std::puts("WinMIDI projection/open, watcher diffs, and group I/O: passed");
 }
