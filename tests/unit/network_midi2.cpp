@@ -577,12 +577,13 @@ TEST_CASE("UMP data outside a session is answered with Bye", "[network_midi2]")
   CHECK(l.host_received.empty());
 }
 
-TEST_CASE(
-    "resets and retransmit requests outside a session are answered with Bye", "[network_midi2]")
+TEST_CASE("session commands outside a session are answered with Bye", "[network_midi2]")
 {
   test_link l;
-  const bytes request
-      = GENERATE(bytes{M, I, D, I, 0x82, 0, 0, 0}, bytes{M, I, D, I, 0x80, 1, 0, 0, 0, 1, 0, 0});
+  // Session Reset and its reply, Retransmit Request and Error
+  const bytes request = GENERATE(
+      bytes{M, I, D, I, 0x82, 0, 0, 0}, bytes{M, I, D, I, 0x83, 0, 0, 0},
+      bytes{M, I, D, I, 0x80, 1, 0, 0, 0, 1, 0, 0}, bytes{M, I, D, I, 0x81, 1, 1, 0, 0, 0, 0, 0});
   const bytes bye{M, I, D, I, 0xF0, 0, 0x05, 0};
   l.host.on_datagram(request, l.now);
   REQUIRE(l.sent_by_host.size() == 1);

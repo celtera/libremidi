@@ -1366,7 +1366,9 @@ private:
         break;
 
       case command::retransmit_error:
-        if (m_state == session_state::established && cmd.payload.size() >= 4)
+        if (m_state != session_state::established)
+          refuse_outside_session(reply);
+        else if (cmd.payload.size() >= 4)
           skip_until(static_cast<uint16_t>((cmd.payload[0] << 8) | cmd.payload[1]), now);
         break;
 
@@ -1384,7 +1386,10 @@ private:
         break;
 
       case command::session_reset_reply:
-        m_reset_pending = false;
+        if (m_state == session_state::established)
+          m_reset_pending = false;
+        else
+          refuse_outside_session(reply);
         break;
 
       case command::nak:
@@ -1414,7 +1419,7 @@ private:
       reply.nak(nak_reason::command_not_expected, cmd.header);
       return;
     }
-    // At least one word for each of the two names
+    // At least one word for each of the two names (M2-124-UM, table 10)
     if (cmd.payload.size() < std::max<std::size_t>(cmd.specific_1, 2) * 4)
     {
       reply.nak(nak_reason::command_malformed, cmd.header);
