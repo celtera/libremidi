@@ -59,6 +59,16 @@ if(NOT EXISTS "${_package}")
                   "Building without Windows MIDI Services.")
   return()
 endif()
+# Extracting from a file that lacks them would stop the configuration.
+execute_process(COMMAND "${CMAKE_COMMAND}" -E tar tf "${_package}"
+  OUTPUT_VARIABLE _contents ERROR_QUIET)
+if(NOT _contents MATCHES "ref/native/Windows\\.Devices\\.Midi2\\.winmd"
+   OR NOT _contents MATCHES "build/native/include/WindowsMidiServicesAppSdkComExtensions")
+  message(WARNING "libremidi: ${_package} is not a Windows.Devices.Midi2 package "
+                  "(the former Microsoft.Windows.Devices.Midi2 one is not supported). "
+                  "Building without Windows MIDI Services.")
+  return()
+endif()
 # Only metadata and native COM declarations. Never extract/deploy a runtime DLL.
 file(ARCHIVE_EXTRACT INPUT "${_package}" DESTINATION "${_sdk}"
   PATTERNS ref/native/Windows.Devices.Midi2.winmd build/native/include/WindowsMidiServicesAppSdkComExtensions*)
