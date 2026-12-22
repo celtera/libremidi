@@ -75,8 +75,8 @@ get_port(const std::string& device_name, int group_terminal_block)
   return {nullptr, nullptr};
 }
 
-// Whether this system has the Windows MIDI Services runtime. Cheap, and never
-// starts the service: safe for listing and selecting backends.
+// Whether this system has the Windows MIDI Services runtime and lets applications
+// use it. Cheap, and never starts the service: safe for listing and selecting backends.
 // Do not use version helpers: the host application's manifest is outside our control.
 inline bool runtime_available() noexcept
 {
@@ -92,24 +92,20 @@ inline bool runtime_available() noexcept
   if (!supported_os)
     return false;
 
-  // Only a positive answer is kept: the runtime can be deployed while we run.
-  static std::atomic_bool found{false};
-  if (found.load(std::memory_order_relaxed))
-    return true;
-
+  // Not cached: the runtime can be deployed, and the mode changed, while we run.
   // MidiApi is a static runtimeclass. Resolve its factory, not an instance;
   // a supported build may still lack the API.
-  if (!try_get_activation_factory<MidiApi, IMidiApiStatics>())
-    return false;
-  found.store(true, std::memory_order_relaxed);
-  return true;
+  const auto api = try_get_activation_factory<MidiApi, IMidiApiStatics>();
+  // Legacy API mode is a choice of the user (a registry value), not a failure:
+  // there is no service then, and the other backends are the ones to use.
+  return api && api.GetCurrentlySelectedApiMode() != MidiApiMode::LegacyMode;
 #else
   return false;
 #endif
 }
 
 // Starts the service when it is not running, which can take seconds: only
-// call it when an object is about to be created. False in Legacy API mode.
+// call it when an object is about to be created.
 inline bool service_available() noexcept
 {
   if (!runtime_available())
