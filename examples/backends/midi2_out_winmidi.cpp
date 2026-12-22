@@ -27,7 +27,8 @@ try
 
     if (!ports.empty())
     {
-      midiout.open_port(ports[0]);
+      if (auto err = midiout.open_port(ports[0]); err != stdx::error{})
+        err.throw_exception();
       for (int n = 0; n < 100; n++)
       {
         for (int i = 81; i < 89; i++)

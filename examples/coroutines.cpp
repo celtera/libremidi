@@ -37,7 +37,8 @@ cobalt::main co_main(int argc, char** argv)
   cobalt::channel<libremidi::message> channel_impl{64};
   libremidi::channel channel{channel_impl};
   libremidi::midi_in midiin{{.on_message = channel}};
-  midiin.open_port(*libremidi::midi1::in_default_port());
+  if (auto err = midiin.open_port(*libremidi::midi1::in_default_port()); err != stdx::error{})
+    err.throw_exception();
 
   for (;;)
   {

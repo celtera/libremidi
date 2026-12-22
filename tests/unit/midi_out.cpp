@@ -72,7 +72,7 @@ TEST_CASE("creation", "[midi_out]")
 TEST_CASE("sending messages with span", "[midi_out]")
 {
   libremidi::midi_out midi{{}, libremidi::dummy_configuration{}};
-  midi.open_virtual_port();
+  REQUIRE(midi.open_virtual_port() == stdx::error{});
 
   unsigned char data[3]{};
   midi.send_message(std::span<unsigned char>(data, 3));
@@ -108,7 +108,8 @@ TEST_CASE("sending chunked messages", "[midi_out]")
   });
   if (port != ports.end())
   {
-    midi.open_port(*port);
+    if (midi.open_port(*port) != stdx::error{})
+      SKIP("The port cannot be opened");
 
     unsigned char data[16384]{};
     midi.send_message(std::span<unsigned char>(data, 16384));

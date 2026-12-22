@@ -33,8 +33,8 @@ TEST_CASE("rawio midi1 roundtrip", "[rawio]")
 
   REQUIRE(midiout.get_current_api() == libremidi::API::RAW_IO);
 
-  midiin.open_virtual_port("test");
-  midiout.open_virtual_port("test");
+  REQUIRE(midiin.open_virtual_port("test") == stdx::error{});
+  REQUIRE(midiout.open_virtual_port("test") == stdx::error{});
 
   SECTION("note on roundtrip")
   {
@@ -120,8 +120,8 @@ TEST_CASE("rawio midi2 ump roundtrip", "[rawio]")
 
   REQUIRE(midiout.get_current_api() == libremidi::API::RAW_IO_UMP);
 
-  midiin.open_virtual_port("test");
-  midiout.open_virtual_port("test");
+  REQUIRE(midiin.open_virtual_port("test") == stdx::error{});
+  REQUIRE(midiout.open_virtual_port("test") == stdx::error{});
 
   SECTION("ump roundtrip")
   {

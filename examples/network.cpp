@@ -24,7 +24,8 @@ int main(int argc, const char** argv)
     libremidi::midi_in midiin{
         {.on_message = [](const libremidi::message& m) { std::cerr << m << std::endl; }},
         in_apiconf};
-    midiin.open_virtual_port("/midi");
+    if (auto err = midiin.open_virtual_port("/midi"); err != stdx::error{})
+      err.throw_exception();
 
     libremidi::net::dgram_output_configuration out_apiconf{
         .client_name = "libremidi",
@@ -58,7 +59,8 @@ int main(int argc, const char** argv)
 
     libremidi::midi_in midiin{
         {.on_message = [](const libremidi::ump& m) { std::cerr << m << std::endl; }}, in_apiconf};
-    midiin.open_virtual_port("/ump");
+    if (auto err = midiin.open_virtual_port("/ump"); err != stdx::error{})
+      err.throw_exception();
 
     libremidi::net_ump::dgram_output_configuration out_apiconf{
         .client_name = "libremidi",
@@ -92,7 +94,8 @@ int main(int argc, const char** argv)
     libremidi::midi_in midiin{
         {.on_message = [](const libremidi::message& m) { std::cerr << m << std::endl; }},
         in_apiconf};
-    midiin.open_virtual_port("/midi");
+    if (auto err = midiin.open_virtual_port("/midi"); err != stdx::error{})
+      err.throw_exception();
 
     std::this_thread::sleep_for(std::chrono::milliseconds(10));
 

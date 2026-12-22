@@ -30,7 +30,8 @@ try
 
     if (!ports.empty())
     {
-      midiin.open_port(ports[0]);
+      if (auto err = midiin.open_port(ports[0]); err != stdx::error{})
+        err.throw_exception();
       std::this_thread::sleep_for(std::chrono::seconds(5));
     }
   }
@@ -54,7 +55,8 @@ try
       api::midi_in_configuration in_api_config;
       in_api_config.context = &my_session;
       vec.emplace_back(std::in_place, in_config, in_api_config);
-      vec.back()->open_port(ports[i]);
+      if (auto err = vec.back()->open_port(ports[i]); err != stdx::error{})
+        std::cerr << "Could not open " << ports[i].port_name << std::endl;
     }
     std::this_thread::sleep_for(std::chrono::seconds(25));
   }

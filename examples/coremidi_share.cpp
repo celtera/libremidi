@@ -38,10 +38,12 @@ struct my_app
           libremidi::input_configuration{
               .on_message = [=](const libremidi::message& msg) { callback(i, msg); }},
           api_input_config);
-      midiin[i].open_virtual_port("Input: " + std::to_string(i));
+      if (auto err = midiin[i].open_virtual_port("Input: " + std::to_string(i)); err != stdx::error{})
+        err.throw_exception();
 
       midiout.emplace_back(libremidi::output_configuration{}, api_output_config);
-      midiout[i].open_virtual_port("Output: " + std::to_string(i));
+      if (auto err = midiout[i].open_virtual_port("Output: " + std::to_string(i)); err != stdx::error{})
+        err.throw_exception();
     }
   }
 

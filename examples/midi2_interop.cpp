@@ -56,7 +56,8 @@ struct midi_ci_processor
         std::cout << "In: " << port.port_name << " | " << port.display_name << std::endl;
       }
 
-      midiin.open_port(pi[1]);
+      if (auto err = midiin.open_port(pi[1]); err != stdx::error{})
+        err.throw_exception();
     }
 
     {
@@ -70,7 +71,8 @@ struct midi_ci_processor
       {
         std::cout << "Out: " << port.port_name << " | " << port.display_name << std::endl;
       }
-      midiout.open_port(po[1]);
+      if (auto err = midiout.open_port(po[1]); err != stdx::error{})
+        err.throw_exception();
     }
   }
 

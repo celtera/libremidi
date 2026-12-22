@@ -75,7 +75,8 @@ int main()
     std::exit(1);
   }
   libremidi::midi_out output;
-  output.open_port(ports.front());
+  if (auto err = output.open_port(ports.front()); err != stdx::error{})
+    err.throw_exception();
 
   // Create a message queue for communication
   threadsafe_queue<libremidi::message> queue;

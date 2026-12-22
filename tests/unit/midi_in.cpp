@@ -155,7 +155,8 @@ TEST_CASE("poly aftertouch", "[midi_in]")
 
   libremidi::midi_out midi_out{
       {}, libremidi::jack_output_configuration{.client_name = "libremidi-test-out"}};
-  midi_out.open_virtual_port("port");
+  if (midi_out.open_virtual_port("port") != stdx::error{})
+    SKIP("JACK is not available");
 
   libremidi::midi_in midi{
       libremidi::input_configuration{
@@ -165,7 +166,8 @@ TEST_CASE("poly aftertouch", "[midi_in]")
     queue.push_back(std::move(msg));
   }},
       libremidi::jack_input_configuration{.client_name = "libremidi-test"}};
-  midi.open_virtual_port("port");
+  if (midi.open_virtual_port("port") != stdx::error{})
+    SKIP("JACK is not available");
 
   int ret = jack.activate(jack_client);
   REQUIRE(ret == 0);

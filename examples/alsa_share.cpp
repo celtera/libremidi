@@ -65,12 +65,14 @@ int main()
       callbacks.erase(callbacks.begin() + dist);
       return true;
     }});
-    midiin[i].open_virtual_port("Input: " + std::to_string(i + 1));
+    if (auto err = midiin[i].open_virtual_port("Input: " + std::to_string(i + 1)); err != stdx::error{})
+      err.throw_exception();
 
     midiout.emplace_back(
         libremidi::output_configuration{},
         libremidi::alsa_seq::output_configuration{.context = clt});
-    midiout[i].open_virtual_port("Output: " + std::to_string(i + 1));
+    if (auto err = midiout[i].open_virtual_port("Output: " + std::to_string(i + 1)); err != stdx::error{})
+      err.throw_exception();
   }
 
   // Poll
