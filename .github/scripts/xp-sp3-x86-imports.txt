@@ -180,7 +180,7 @@ winmm.dll!midiOutGetNumDevs
 # /windows/win32/api/mmeapi/nf-mmeapi-<function>) or Windows XP (kernel32.dll,
 # .../synchapi/nf-synchapi-initializecriticalsectionandspincount and
 # .../processthreadsapi/nf-processthreadsapi-switchtothread), as read on
-# 2026-11-22.
+# 2026-11-22 (midiOutReset, which closing a busy output calls: 2026-12-22).
 kernel32.dll!InitializeCriticalSectionAndSpinCount
 kernel32.dll!SwitchToThread
 winmm.dll!midiInAddBuffer
@@ -195,5 +195,6 @@ winmm.dll!midiOutClose
 winmm.dll!midiOutLongMsg
 winmm.dll!midiOutOpen
 winmm.dll!midiOutPrepareHeader
+winmm.dll!midiOutReset
 winmm.dll!midiOutShortMsg
 winmm.dll!midiOutUnprepareHeader
