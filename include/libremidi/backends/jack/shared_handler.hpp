@@ -6,6 +6,9 @@
 
   #include <boost/lockfree/spsc_queue.hpp>
 
+  #include <algorithm>
+  #include <atomic>
+  #include <list>
   #include <variant>
 
 NAMESPACE_LIBREMIDI::jack
@@ -43,7 +46,7 @@ struct shared_handler : public libremidi::shared_context
     };
     auto clear_in_cb = [client = std::weak_ptr{clt}](int64_t index) {
       if (auto clt = client.lock())
-        clt->events.push({shared_handler::event_type::in_callback_removed, index});
+        clt->remove_callback(shared_handler::event_type::in_callback_removed, index);
     };
     auto add_out_cb = [client = std::weak_ptr{clt}](libremidi::jack_callback cb) {
       if (auto clt = client.lock())
@@ -51,7 +54,7 @@ struct shared_handler : public libremidi::shared_context
     };
     auto clear_out_cb = [client = std::weak_ptr{clt}](int64_t index) {
       if (auto clt = client.lock())
-        clt->events.push({shared_handler::event_type::out_callback_removed, index});
+        clt->remove_callback(shared_handler::event_type::out_callback_removed, index);
     };
     return {
         .context = clt,
@@ -74,39 +77,14 @@ struct shared_handler : public libremidi::shared_context
         case in_callback_added:
           midiin_callbacks.push_back(std::move(*get_if<libremidi::jack_callback>(&ev.payload)));
           break;
-        case in_callback_removed: {
-          auto idx = *get_if<int64_t>(&ev.payload);
-          for (auto it = midiin_callbacks.begin(); it != midiin_callbacks.end();)
-          {
-            if (it->token == idx)
-            {
-              midiin_callbacks.erase(it);
-              break;
-            }
-            else
-            {
-              ++it;
-            }
-          }
+        case in_callback_removed:
+          take_back(midiin_callbacks, **get_if<removed_callback*>(&ev.payload));
           break;
-        }
         case out_callback_added:
           midiout_callbacks.push_back(std::move(*get_if<libremidi::jack_callback>(&ev.payload)));
           break;
         case out_callback_removed:
-          auto idx = *get_if<int64_t>(&ev.payload);
-          for (auto it = midiout_callbacks.begin(); it != midiout_callbacks.end();)
-          {
-            if (it->token == idx)
-            {
-              midiout_callbacks.erase(it);
-              break;
-            }
-            else
-            {
-              ++it;
-            }
-          }
+          take_back(midiout_callbacks, **get_if<removed_callback*>(&ev.payload));
           break;
       }
     }
@@ -128,6 +106,20 @@ struct shared_handler : public libremidi::shared_context
 
   jack_client_t* client{};
 
+  // A callback owns memory: the process callback hands the ones it removes back through this,
+  // for the thread that asked to free them.
+  struct removed_callback
+  {
+    explicit removed_callback(int64_t t)
+        : token{t}
+    {
+    }
+    int64_t token{};
+    libremidi::jack_callback callback{};
+    std::atomic<bool> done{false};
+  };
+  std::list<removed_callback> removed;
+
   enum event_type
   {
     in_callback_added,
@@ -138,10 +130,31 @@ struct shared_handler : public libremidi::shared_context
   struct event
   {
     event_type type;
-    libremidi_variant_alias::variant<libremidi::jack_callback, int64_t> payload;
+    libremidi_variant_alias::variant<libremidi::jack_callback, removed_callback*> payload;
   };
 
-  boost::lockfree::spsc_queue<event> events{16};
+  // Read once per cycle: many ports can be created or destroyed in between.
+  boost::lockfree::spsc_queue<event> events{256};
+
+  void remove_callback(event_type type, int64_t token)
+  {
+    removed.remove_if([](const removed_callback& r) { return r.done.load(); });
+    auto& r = removed.emplace_back(token);
+    if (!events.push({type, &r}))
+      removed.pop_back();
+  }
+
+  static void take_back(std::vector<libremidi::jack_callback>& callbacks, removed_callback& r)
+  {
+    const auto it = std::find_if(
+        callbacks.begin(), callbacks.end(), [&](const auto& cb) { return cb.token == r.token; });
+    if (it != callbacks.end())
+    {
+      std::swap(r.callback, *it);
+      callbacks.erase(it);
+    }
+    r.done.store(true);
+  }
 
   std::vector<libremidi::jack_callback> midiin_callbacks;
   std::vector<libremidi::jack_callback> midiout_callbacks;
