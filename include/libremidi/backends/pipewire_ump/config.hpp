@@ -12,6 +12,8 @@ struct input_configuration
   pw_thread_loop* thread_loop{};
   pw_main_loop* main_loop{};
   pw_core* core{};
+
+  int64_t input_buffer_size{65536};
 };
 
 struct output_configuration

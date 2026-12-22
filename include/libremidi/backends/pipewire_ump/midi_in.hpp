@@ -60,6 +60,8 @@ public:
         err != stdx::error{})
       return err;
 
+    this->set_port_buffer(configuration.input_buffer_size);
+
     if (auto err = start_filter(*this); err != stdx::error{})
       return err;
 
@@ -75,6 +77,8 @@ public:
     if (auto err = create_local_port(*this, name, SPA_DIRECTION_INPUT, "32 bit raw UMP");
         err != stdx::error{})
       return err;
+
+    this->set_port_buffer(configuration.input_buffer_size);
 
     if (auto err = start_filter(*this); err != stdx::error{})
       return err;
