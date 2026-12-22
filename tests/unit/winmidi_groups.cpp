@@ -163,6 +163,12 @@ void incomplete_metadata()
   other.port = 1;
   CHECK(!resolve_group(other, port_direction::output, lookup(bare)));
   CHECK(project(bare, true, false).outputs.empty());
+
+  // But not while its blocks can still arrive.
+  description pending;
+  pending.discovered = false;
+  CHECK(project(pending).empty());
+  CHECK(!resolve_group(ports.inputs[0], port_direction::input, lookup(pending)));
 }
 
 void watcher_diffs()
@@ -199,15 +205,24 @@ void watcher_diffs()
   update(); // notify_in_constructor = true on an empty cache
   CHECK(events.size() == 9 && events[7] == "in+3:Renamed" && events[8] == "in+5:Keys");
 
-  // An endpoint that announces its blocks after it appeared.
+  // An endpoint that announces its blocks after it appeared: nothing is reported
+  // that it could turn out not to have.
   cached = {};
   events.clear();
   data = {};
+  data.discovered = false;
+  update();
+  CHECK(events.empty());
+  data.functions = {{0, 0, 1, direction::BlockInput, true, "Late"}};
+  data.discovered = true;
+  update();
+  CHECK(events.empty() && cached.inputs.empty() && cached.outputs.size() == 1);
+
+  // An endpoint that never announces any.
+  cached = {};
+  data = {};
   update();
   CHECK((events == std::vector<std::string>{"in+0:"}));
-  data.functions = {{0, 0, 1, direction::Bidirectional, true, "Late"}};
-  update();
-  CHECK(events.size() == 3 && events[1] == "out-0:" && events[2] == "in+0:Late");
 }
 
 void transports()

@@ -36,7 +36,9 @@ struct no_block { };
 
 // The service reads function blocks one by one, and stops waiting for them
 // after a timeout: until all the declared ones are there, they cannot replace
-// the group terminal blocks.
+// the group terminal blocks. This differs from the MIDI 1 ports of the service,
+// which then only have the groups of the blocks it read: here all the groups of
+// the device stay reachable.
 inline bool has_all_function_blocks(const auto& ep, const auto& blocks)
 {
   return blocks.Size() != 0 && ep.IsEndpointDiscoveryComplete()
@@ -84,9 +86,10 @@ void for_each_group(const Endpoint& ep, Emit emit)
     for (const auto& gtb : gtbs)
       visit(gtb);
   }
-  else
+  else if (ep.IsEndpointDiscoveryComplete())
   {
-    // Like the MIDI 1 ports that the service makes for such an endpoint.
+    // Like the MIDI 1 ports that the service makes for such an endpoint. Before
+    // that, its blocks may still arrive: these ports could be ones it does not have.
     emit(port_direction::input, 0u, no_block{});
     emit(port_direction::output, 0u, no_block{});
   }
