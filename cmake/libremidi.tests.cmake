@@ -102,6 +102,13 @@ if(LIBREMIDI_HAS_JACK)
   set_tests_properties(jack_port_close_test PROPERTIES SKIP_RETURN_CODE 4)
 endif()
 
+if(LIBREMIDI_HAS_ALSA)
+  add_executable(alsa_seq_unavailable_test tests/integration/alsa_seq_unavailable.cpp)
+  target_link_libraries(alsa_seq_unavailable_test PRIVATE libremidi Catch2::Catch2WithMain)
+  add_test(NAME alsa_seq_unavailable_test COMMAND alsa_seq_unavailable_test)
+  set_tests_properties(alsa_seq_unavailable_test PROPERTIES TIMEOUT 30)
+endif()
+
 # PipeWire shared-context regression tests. Standalone programs (no Catch2):
 # each skips with exit 0 when no daemon is reachable and arms a watchdog so a
 # lock-corruption regression fails instead of hanging.
