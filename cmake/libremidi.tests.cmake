@@ -28,6 +28,10 @@ target_link_libraries(controller_translation_test PRIVATE libremidi Catch2::Catc
 
 add_executable(ump_endpoint_info_test tests/unit/ump_endpoint_info.cpp)
 target_link_libraries(ump_endpoint_info_test PRIVATE libremidi Catch2::Catch2WithMain)
+if(NOT LIBREMIDI_HEADER_ONLY)
+  add_executable(c_api_test tests/unit/c_api.cpp)
+  target_link_libraries(c_api_test PRIVATE libremidi Catch2::Catch2WithMain)
+endif()
 
 add_executable(error_test tests/unit/error.cpp)
 target_link_libraries(error_test PRIVATE libremidi Catch2::Catch2WithMain)
@@ -37,6 +41,11 @@ target_link_libraries(midiin_test PRIVATE libremidi Catch2::Catch2WithMain)
 
 add_executable(midiout_test tests/unit/midi_out.cpp)
 target_link_libraries(midiout_test PRIVATE libremidi Catch2::Catch2WithMain)
+
+if(LIBREMIDI_HAS_STD_SEMAPHORE)
+  add_executable(semaphore_test tests/unit/semaphore.cpp)
+  target_link_libraries(semaphore_test PRIVATE libremidi Catch2::Catch2WithMain)
+endif()
 
 add_executable(midifile_read_test tests/unit/midifile_read.cpp)
 target_link_libraries(midifile_read_test PRIVATE libremidi Catch2::Catch2WithMain)
@@ -71,9 +80,15 @@ include(CTest)
 add_test(NAME conversion_test COMMAND conversion_test)
 add_test(NAME controller_translation_test COMMAND controller_translation_test)
 add_test(NAME ump_endpoint_info_test COMMAND ump_endpoint_info_test)
+if(TARGET c_api_test)
+  add_test(NAME c_api_test COMMAND c_api_test)
+endif()
 add_test(NAME error_test COMMAND error_test)
 add_test(NAME midiin_test COMMAND midiin_test --allow-running-no-tests)
 add_test(NAME midiout_test COMMAND midiout_test --allow-running-no-tests)
+if(TARGET semaphore_test)
+  add_test(NAME semaphore_test COMMAND semaphore_test)
+endif()
 add_test(NAME midifile_read_test COMMAND midifile_read_test)
 add_test(NAME midifile_write_test COMMAND midifile_write_test)
 add_test(NAME midifile_write_tracks_test COMMAND midifile_write_tracks_test)
@@ -92,13 +107,22 @@ if(LIBREMIDI_HAS_COREMIDI)
   add_test(NAME coremidi_observer_test COMMAND coremidi_observer_test)
 endif()
 
+# Skips when no JACK server is reachable.
+if(LIBREMIDI_HAS_JACK)
+  add_executable(jack_port_close_test tests/integration/jack_port_close.cpp)
+  target_link_libraries(jack_port_close_test PRIVATE libremidi Catch2::Catch2WithMain)
+  add_test(NAME jack_port_close_test COMMAND jack_port_close_test)
+  set_tests_properties(jack_port_close_test PROPERTIES SKIP_RETURN_CODE 4)
+endif()
+
 # PipeWire shared-context regression tests. Standalone programs (no Catch2):
 # each skips with exit 0 when no daemon is reachable and arms a watchdog so a
 # lock-corruption regression fails instead of hanging.
 if(LIBREMIDI_HAS_PIPEWIRE)
-  foreach(_pwtest pipewire_context_sync pipewire_context_reconnect pipewire_context_subscriptions
+  foreach(_pwtest pipewire_midi_burst pipewire_context_sync pipewire_context_reconnect pipewire_context_subscriptions
                   pipewire_context_error_scope pipewire_context_shared_teardown
-                  pipewire_midi_port_lifecycle pipewire_context_object_errors)
+                  pipewire_midi_port_lifecycle pipewire_context_object_errors
+                  pipewire_midi_unreadable_buffer)
     add_executable(${_pwtest}_test tests/integration/${_pwtest}.cpp)
     target_link_libraries(${_pwtest}_test PRIVATE libremidi)
     add_test(NAME ${_pwtest}_test COMMAND ${_pwtest}_test)

@@ -80,14 +80,14 @@ public:
     return 1000 * jack.frames_to_time(client, jack.frame_time(client));
   }
 
-  int process(jack_nframes_t nframes)
+  int process(jack_port_t* port, jack_nframes_t nframes)
   {
     static constexpr timestamp_backend_info timestamp_info{
         .has_absolute_timestamps = true,
         .absolute_is_monotonic = true,
         .has_samples = true,
     };
-    void* buff = jack.port.get_buffer(this->port, nframes);
+    void* buff = jack.port.get_buffer(port, nframes);
 
     // Timing
     jack_nframes_t current_frames{};
@@ -99,7 +99,8 @@ public:
 
     // We have midi events in buffer
     uint32_t ev_count = jack.midi.get_event_count(buff);
-    for (uint32_t j = 0; j < ev_count; j++)
+    // The message callback may close the port
+    for (uint32_t j = 0; j < ev_count && this->port == port; j++)
     {
       jack_midi_event_t event{};
       jack.midi.event_get(&event, buff, j);

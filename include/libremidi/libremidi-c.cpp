@@ -87,6 +87,7 @@ int libremidi_midi_api_configuration_init(libremidi_api_configuration* conf)
 int libremidi_midi_observer_configuration_init(libremidi_observer_configuration* conf)
 {
   memset(conf, 0, sizeof(*conf));
+  conf->track_network = true; // As in the C++ API, and as before this field existed
   return 0;
 }
 
@@ -185,6 +186,7 @@ int libremidi_midi_observer_new(
 
   conf.track_hardware = c->track_hardware;
   conf.track_virtual = c->track_virtual;
+  conf.track_network = c->track_network;
   conf.track_any = c->track_any;
   conf.notify_in_constructor = c->notify_in_constructor;
 

@@ -7,8 +7,16 @@
 
 #include <jack/jack.h>
 
+#if defined(_WIN32) && __has_include(<winrt/base.h>)
+  #include <winrt/base.h>
+#endif
+
 #include <chrono>
+#include <optional>
+#include <stdexcept>
+#include <string>
 #include <thread>
+#include <vector>
 
 struct my_app
 {
@@ -46,7 +54,6 @@ struct my_app
         libremidi::observer_configuration{},
         libremidi::jack_observer_configuration{.context = handle.get()}};
     jack.set_process_callback(handle.get(), jack_callback, this);
-    jack.activate(handle.get());
 
     // Create our configuration
     auto api_input_config = libremidi::jack_input_configuration{
@@ -70,6 +77,9 @@ struct my_app
       midiout.emplace_back(libremidi::output_configuration{}, api_output_config);
       midiout[i].open_virtual_port("Output: " + std::to_string(i));
     }
+
+    // Start processing only now: jack_callback reads the lists filled above
+    jack.activate(handle.get());
   }
 
   static int jack_callback(jack_nframes_t cnt, void* ctx)

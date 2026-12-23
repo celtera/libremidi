@@ -485,6 +485,11 @@ public:
   {
     assert(this->configuration.manual_poll);
     assert(this->configuration.stop_poll);
+
+    if (!this->seq)
+      return;
+
+    this->client_open_ = stdx::error{};
   }
 
   [[nodiscard]] int init_callback()
@@ -502,7 +507,11 @@ public:
     return 0;
   }
 
-  ~midi_in_alsa_manual() { midi_in_alsa_manual::close_port(); }
+  ~midi_in_alsa_manual()
+  {
+    midi_in_alsa_manual::close_port();
+    this->client_open_ = std::errc::not_connected;
+  }
 
   stdx::error open_port(const input_port& pt, std::string_view local_port_name) override
   {
