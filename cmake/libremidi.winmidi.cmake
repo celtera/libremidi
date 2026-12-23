@@ -4,7 +4,7 @@ endif()
 
 if(LIBREMIDI_DOWNLOAD_CPPWINRT)
   if(NOT EXISTS "${CMAKE_BINARY_DIR}/winmidi-headers.zip")
-    file(DOWNLOAD
+    libremidi_download(
       https://github.com/microsoft/MIDI/releases/download/rc-2/Microsoft.Windows.Devices.Midi2.1.0.15-rc.2.15.nupkg
       "${CMAKE_BINARY_DIR}/winmidi-headers.zip"
     )
@@ -46,7 +46,11 @@ if(CPPWINRT_TOOL)
     COMMAND "${CPPWINRT_TOOL}"
       "@${CMAKE_BINARY_DIR}/cppwinrt-src/cppwinrt-winmidi.rsp"
       -output "${CMAKE_BINARY_DIR}/cppwinrt-winmidi"
+    RESULT_VARIABLE cppwinrt_result
   )
+  if(NOT EXISTS "${CMAKE_BINARY_DIR}/cppwinrt-winmidi/winrt/Microsoft.Windows.Devices.Midi2.h")
+    message(FATAL_ERROR "libremidi: ${CPPWINRT_TOOL} did not generate the Windows MIDI Services headers: ${cppwinrt_result}")
+  endif()
 
   file(
     COPY
