@@ -114,7 +114,7 @@ if(LIBREMIDI_HAS_ALSA)
   add_executable(alsa_seq_unavailable_test tests/integration/alsa_seq_unavailable.cpp)
   target_link_libraries(alsa_seq_unavailable_test PRIVATE libremidi Catch2::Catch2WithMain)
   add_test(NAME alsa_seq_unavailable_test COMMAND alsa_seq_unavailable_test)
-  set_tests_properties(alsa_seq_unavailable_test PROPERTIES TIMEOUT 30)
+  set_tests_properties(alsa_seq_unavailable_test PROPERTIES TIMEOUT 30 SKIP_RETURN_CODE 4)
 endif()
 
 # PipeWire shared-context regression tests. Standalone programs (no Catch2):
