@@ -302,6 +302,8 @@ struct libasound
 
 #if LIBREMIDI_ALSA_HAS_UMP
       LIBREMIDI_SYMBOL_INIT(snd_seq, set_client_midi_version)
+      LIBREMIDI_SYMBOL_INIT(snd_seq, client_info_get_midi_version)
+      LIBREMIDI_SYMBOL_INIT(snd_seq, port_info_get_ump_group)
       LIBREMIDI_SYMBOL_INIT(snd_seq, get_ump_endpoint_info)
       LIBREMIDI_SYMBOL_INIT(snd_seq, get_ump_block_info)
 #endif
@@ -368,6 +370,8 @@ struct libasound
 
 #if LIBREMIDI_ALSA_HAS_UMP
     LIBREMIDI_SYMBOL_DEF(snd_seq, set_client_midi_version)
+    LIBREMIDI_SYMBOL_DEF(snd_seq, client_info_get_midi_version)
+    LIBREMIDI_SYMBOL_DEF(snd_seq, port_info_get_ump_group)
     LIBREMIDI_SYMBOL_DEF(snd_seq, get_ump_endpoint_info)
     LIBREMIDI_SYMBOL_DEF(snd_seq, get_ump_block_info)
 #endif

@@ -31,6 +31,7 @@ struct port_info
   std::string port_name;
   int client{};
   int port{};
+  int group{}; // UMP group, from 0
   bool is_input{};
   bool is_output{};
   std::optional<int> card{};
@@ -154,6 +155,13 @@ public:
 
     p.is_input = (cap & SND_SEQ_PORT_CAP_DUPLEX) | (cap & SND_SEQ_PORT_CAP_READ);
     p.is_output = (cap & SND_SEQ_PORT_CAP_DUPLEX) | (cap & SND_SEQ_PORT_CAP_WRITE);
+
+#if LIBREMIDI_ALSA_HAS_UMP
+    // ALSA counts the groups from 1. 0 is a port without a group, for which the
+    // sequencer uses the first one.
+    if (int group = snd.seq.port_info_get_ump_group(&pinfo); group > 0)
+      p.group = group - 1;
+#endif
 
     return p;
   }
@@ -375,13 +383,24 @@ public:
 
     if (!read_ump_endpoint(client_id, ep))
     {
-      // A MIDI 1 client: the sequencer converts what it sends and receives
-      ep.supported_protocols = midi_protocol::midi1;
-      ep.active_protocol = midi_protocol::midi1;
+      // The client did not declare any endpoint, but it can still use MIDI 2.
+      // The sequencer converts what the clients exchange to their own protocol.
+      const auto protocol = client_protocol(*cinfo);
+      ep.supported_protocols = protocol;
+      ep.active_protocol = protocol;
       simulate_function_blocks(ports, ep);
     }
     ep.display_name = ep.name;
     return ep;
+  }
+
+  midi_protocol client_protocol([[maybe_unused]] const snd_seq_client_info_t& cinfo) const noexcept
+  {
+#if LIBREMIDI_ALSA_HAS_UMP
+    if (snd.seq.client_info_get_midi_version(&cinfo) == SND_SEQ_CLIENT_UMP_MIDI_2_0)
+      return midi_protocol::midi2;
+#endif
+    return midi_protocol::midi1;
   }
 
   // Function blocks as declared by an UMP client. False for the other clients.
@@ -466,14 +485,14 @@ public:
   {
     for (const auto& port : ports)
     {
-      // Skip ports with no direction, or which do not fit in the 16 groups
-      if ((!port.is_input && !port.is_output) || port.port < 0 || port.port > 15)
+      // Skip ports with no direction
+      if (!port.is_input && !port.is_output)
         continue;
 
       function_block_info fb;
       fb.block_id = static_cast<uint8_t>(ep.function_blocks.size());
       fb.active = true;
-      fb.is_midi1 = true;
+      fb.is_midi1 = ep.active_protocol == midi_protocol::midi1;
       fb.name = port.port_name;
 
       // An input for us is a port which sends, thus an output of the endpoint
@@ -493,7 +512,7 @@ public:
         fb.ui_hint = function_block_ui_hint::receiver;
       }
 
-      fb.groups.first_group = static_cast<uint8_t>(port.port);
+      fb.groups.first_group = static_cast<uint8_t>(port.group);
       fb.groups.num_groups = 1;
       ep.function_blocks.push_back(std::move(fb));
     }
