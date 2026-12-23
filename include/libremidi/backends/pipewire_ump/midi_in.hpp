@@ -60,6 +60,8 @@ public:
         err != stdx::error{})
       return err;
 
+    this->set_port_buffer(configuration.input_buffer_size);
+
     if (auto err = start_filter(*this); err != stdx::error{})
       return err;
 
@@ -75,6 +77,8 @@ public:
     if (auto err = create_local_port(*this, name, SPA_DIRECTION_INPUT, "32 bit raw UMP");
         err != stdx::error{})
       return err;
+
+    this->set_port_buffer(configuration.input_buffer_size);
 
     if (auto err = start_filter(*this); err != stdx::error{})
       return err;
@@ -118,15 +122,16 @@ public:
     const auto buf = b->buffer;
     const auto d = &buf->datas[0];
 
-    if (d->data == nullptr)
+    const auto pod = d->data ? (spa_pod*)spa_pod_from_data(
+                                   d->data, d->maxsize, d->chunk->offset, d->chunk->size)
+                             : nullptr;
+    if (!pod || !spa_pod_is_sequence(pod))
+    {
+      // Unreadable, but still ours to give back: the port only has a few
+      // buffers and receives nothing anymore once all of them are kept.
+      pw.filter_queue_buffer(this->port.opaque, b);
       return;
-
-    const auto pod
-        = (spa_pod*)spa_pod_from_data(d->data, d->maxsize, d->chunk->offset, d->chunk->size);
-    if (!pod)
-      return;
-    if (!spa_pod_is_sequence(pod))
-      return;
+    }
 
     struct spa_pod_control* c{};
     SPA_POD_SEQUENCE_FOREACH((struct spa_pod_sequence*)pod, c)

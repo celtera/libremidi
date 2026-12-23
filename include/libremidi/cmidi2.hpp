@@ -2828,8 +2828,14 @@ cmidi2_convert_midi1_to_ump(cmidi2_midi_conversion_context* context)
             outputUmpLen = 2;
             break;
           case CMIDI2_STATUS_NOTE_ON:
-            m2 = cmidi2_ump_midi2_note_on(
-                context->group, channel, byte2, NO_ATTRIBUTE_TYPE, byte3 << 9, NO_ATTRIBUTE_DATA);
+            // Velocity 0 is a note off in MIDI 1 only: 0x8000 per the UMP specification, D.3.1
+            if (byte3 == 0)
+              m2 = cmidi2_ump_midi2_note_off(
+                  context->group, channel, byte2, NO_ATTRIBUTE_TYPE, 0x8000, NO_ATTRIBUTE_DATA);
+            else
+              m2 = cmidi2_ump_midi2_note_on(
+                  context->group, channel, byte2, NO_ATTRIBUTE_TYPE, byte3 << 9,
+                  NO_ATTRIBUTE_DATA);
             outputUmpLen = 2;
             break;
           case CMIDI2_STATUS_PAF:
@@ -3123,6 +3129,9 @@ LIBREMIDI_STATIC size_t cmidi2_convert_single_ump_to_timed_midi1(
             return 0;
           dst[1] = cmidi2_ump_get_midi2_note_note(ump);
           dst[2] = cmidi2_ump_get_midi2_note_velocity(ump) / 0x200;
+          // MIDI 1 reads velocity 0 as a note off: a MIDI 2 note on keeps at least 1
+          if (statusCode == CMIDI2_STATUS_NOTE_ON && dst[2] == 0)
+            dst[2] = 1;
           break;
         case CMIDI2_STATUS_PAF:
           CMIDI2_INTERNAL_ADD_DELTA_TIME

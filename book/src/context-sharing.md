@@ -41,6 +41,15 @@ libremidi::midi_out out{
 
 In that case, note that the `obs` has ownership of for instance the JACK context object: it must outlive `in` and `out`.
 
+With JACK, an application can also share its own `jack_client_t` through the `context` member
+of the configurations. libremidi then passes its callback to `set_process_func`, and the
+application runs it in its own process callback:
+- `clear_process_func`, called when the object is destroyed, is optional: the callback of a
+  destroyed object does nothing, and can be removed later.
+- Closing or destroying an output waits for the next process cycles, which send its last messages.
+  When the client is not active anymore, close gives up one second after the last cycle.
+- Do not destroy a `midi_in` from its own message callback. Closing it there is allowed.
+
 The relevant examples are:
 - `coremidi_share.cpp` for a complete example for CoreMIDI.
 - `jack_share.cpp` for a complete example for JACK.

@@ -4,7 +4,28 @@
 #include <libremidi/detail/midi_out.hpp>
 #include <libremidi/libremidi.hpp>
 
+#include <algorithm>
 #include <set>
+#include <vector>
+
+namespace
+{
+// The default API is the first choice, but it cannot always be used: ALSA
+// without /dev/snd/seq for instance. The next available one is then expected.
+libremidi::API expected_api(libremidi::API wanted, const std::vector<libremidi::API>& available)
+{
+  if (available.empty())
+    SKIP("No MIDI API is available on this machine");
+  if (std::find(available.begin(), available.end(), wanted) != available.end())
+    return wanted;
+  return available.front();
+}
+
+libremidi::API expected_midi1_api()
+{
+  return expected_api(libremidi::midi1::default_api(), libremidi::available_apis());
+}
+}
 
 TEST_CASE("creation", "[midi_out]")
 {
@@ -17,7 +38,7 @@ TEST_CASE("creation", "[midi_out]")
     libremidi::midi_out out;
     THEN("created with the default MIDI 1 api for the platform")
     {
-      REQUIRE(out.get_current_api() == libremidi::midi1::default_api());
+      REQUIRE(out.get_current_api() == expected_midi1_api());
     }
   }
 
@@ -26,7 +47,7 @@ TEST_CASE("creation", "[midi_out]")
     libremidi::midi_out out({}, libremidi::API::UNSPECIFIED);
     THEN("created with the default api")
     {
-      REQUIRE(out.get_current_api() == libremidi::midi1::default_api());
+      REQUIRE(out.get_current_api() == expected_midi1_api());
     }
   }
 
@@ -35,7 +56,7 @@ TEST_CASE("creation", "[midi_out]")
     libremidi::midi_out out({}, libremidi::output_api_configuration{});
     THEN("created with defaultapi")
     {
-      REQUIRE(out.get_current_api() == libremidi::midi1::default_api());
+      REQUIRE(out.get_current_api() == expected_midi1_api());
     }
   }
   GIVEN("A midi output with an explicit API")
