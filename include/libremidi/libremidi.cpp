@@ -232,7 +232,25 @@ namespace midi2
 // outputs and observers, and their ports could not be opened.
 LIBREMIDI_STATIC_INLINE_IMPLEMENTATION libremidi::API usable_default_api()
 {
-  return midi_any::is_available(default_api()) ? default_api() : midi1::default_api();
+  for (auto api : {default_api(), midi1::default_api()})
+    if (midi_any::is_available(api))
+      return api;
+
+  // Otherwise the order in which an observer tries the backends: left to
+  // themselves, MIDI 2 inputs would start with the MIDI 2 ones.
+  auto ret = libremidi::API::UNSPECIFIED;
+  auto visit = [&](auto&&... b) {
+    auto usable = [&](auto& backend) {
+      if (midi_any::is_last_resort(backend.API) || !backend.available())
+        return false;
+      ret = backend.API;
+      return true;
+    };
+    return (usable(b) || ...);
+  };
+  (void)(std::apply(visit, midi1::available_backends)
+         || std::apply(visit, midi2::available_backends));
+  return ret;
 }
 
 LIBREMIDI_INLINE

@@ -41,7 +41,6 @@ struct counted_errors
 
 // A default configuration names the preferred backend exactly when it can be
 // used, and otherwise leaves the choice to the constructor.
-// For MIDI 2, "preferred" is then the preferred MIDI 1 backend.
 template <typename Configuration>
 void check_default(const Configuration& conf, libremidi::API preferred)
 {
@@ -94,9 +93,16 @@ TEST_CASE("default configurations fall back to automatic selection", "[selection
   check_default(libremidi::midi1::out_default_configuration(), libremidi::midi1::default_api());
   check_default(
       libremidi::midi1::observer_default_configuration(), libremidi::midi1::default_api());
-  check_default(libremidi::midi2::in_default_configuration(), usable_midi2_api());
-  check_default(libremidi::midi2::out_default_configuration(), usable_midi2_api());
-  check_default(libremidi::midi2::observer_default_configuration(), usable_midi2_api());
+
+  // For MIDI 2, "preferred" is then the preferred MIDI 1 backend, and if it
+  // cannot be used either, any other one: the same for the three.
+  const auto in = libremidi::midi2::in_default_configuration();
+  const auto out = libremidi::midi2::out_default_configuration();
+  const auto obs = libremidi::midi2::observer_default_configuration();
+  if (libremidi::midi_any::is_available(usable_midi2_api()))
+    CHECK(libremidi::midi_api(obs) == usable_midi2_api());
+  CHECK(libremidi::midi_api(in) == libremidi::midi_api(obs));
+  CHECK(libremidi::midi_api(out) == libremidi::midi_api(obs));
 }
 
 TEST_CASE("a preferred backend that cannot be used is not an error", "[selection]")
