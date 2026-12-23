@@ -29,6 +29,9 @@ struct shared_handler : public libremidi::shared_context
     {
       client = nullptr;
       // fixme throw?
+      // process() always polls these two
+      fds.push_back(termination_event);
+      fds.push_back(queue_event);
       return;
     }
 
@@ -169,7 +172,11 @@ struct shared_handler : public libremidi::shared_context
     }
   }
 
-  ~shared_handler() { snd.seq.close(client); }
+  ~shared_handler()
+  {
+    if (client)
+      snd.seq.close(client);
+  }
 
   enum event_type
   {
