@@ -51,7 +51,7 @@ if(MSVC AND LIBREMIDI_DOWNLOAD_CPPWINRT)
 
   # Download archive
   if(NOT EXISTS "${CMAKE_BINARY_DIR}/cppwinrt.zip")
-    file(DOWNLOAD
+    libremidi_download(
       "https://www.nuget.org/api/v2/package/Microsoft.Windows.CppWinRT"
       "${CMAKE_BINARY_DIR}/cppwinrt.zip"
     )
@@ -93,6 +93,11 @@ if(CPPWINRT_TOOL)
     COMMAND "${CPPWINRT_TOOL}"
       "@${CMAKE_BINARY_DIR}/cppwinrt-src/cppwinrt.rsp"
       -output "${CMAKE_BINARY_DIR}/cppwinrt"
+    RESULT_VARIABLE cppwinrt_result
   )
+  # Elsewhere there is no Windows SDK to read, and the packaged headers are used
+  if(MSVC AND NOT cppwinrt_result EQUAL 0)
+    message(FATAL_ERROR "libremidi: ${CPPWINRT_TOOL} failed: ${cppwinrt_result}")
+  endif()
 endif()
 
