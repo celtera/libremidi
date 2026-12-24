@@ -36,7 +36,7 @@
             const path_to_root = "";
             const default_light_theme = "ayu";
             const default_dark_theme = "ayu";
-            window.path_to_searchindex_js = "searchindex-6a4d8f4e.js";
+            window.path_to_searchindex_js = "searchindex-5e1386b2.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-33e60232.js"></script>
@@ -736,6 +736,16 @@ libremidi::midi_out out{
 };
 </code></pre>
 <p>In that case, note that the <code>obs</code> has ownership of for instance the JACK context object: it must outlive <code>in</code> and <code>out</code>.</p>
+<p>With JACK, an application can also share its own <code>jack_client_t</code> through the <code>context</code> member
+of the configurations. libremidi then passes its callback to <code>set_process_func</code>, and the
+application runs it in its own process callback:</p>
+<ul>
+<li><code>clear_process_func</code>, called when the object is destroyed, is optional: the callback of a
+destroyed object does nothing, and can be removed later.</li>
+<li>Closing or destroying an output waits for the next process cycles, which send its last messages.
+When the client is not active anymore, close gives up one second after the last cycle.</li>
+<li>Do not destroy a <code>midi_in</code> from its own message callback. Closing it there is allowed.</li>
+</ul>
 <p>The relevant examples are:</p>
 <ul>
 <li><code>coremidi_share.cpp</code> for a complete example for CoreMIDI.</li>
