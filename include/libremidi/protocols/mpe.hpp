@@ -6,11 +6,11 @@
 
 #include <algorithm>
 #include <array>
-#include <bitset>
 #include <cassert>
 #include <cstdint>
 #include <cstdio>
 #include <functional>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -289,7 +289,8 @@ struct mpe_processor : libremidi::error_handler
   // Channel allocation state (sender)
   struct channel_alloc_state
   {
-    std::bitset<128> active_notes{};
+    int active_note_count{};
+    std::array<uint8_t, 128> active_notes{}; // How many times each note is on
     uint8_t last_note{};
     uint32_t last_note_on_seq{};
     uint32_t last_note_off_seq{};
@@ -448,9 +449,10 @@ struct mpe_processor : libremidi::error_handler
       for (int ch = first; ch <= last; ++ch)
       {
         auto& cs = channels[ch - 1];
-        if (cs.active_notes.any())
+        if (cs.active_note_count > 0)
           cs.last_note_off_seq = ++alloc_sequence;
-        cs.active_notes.reset();
+        cs.active_notes = {};
+        cs.active_note_count = 0;
       }
     }
   }
@@ -840,7 +842,11 @@ private:
       return 0;
 
     auto& cs = channels[ch - 1];
-    cs.active_notes.set(note & 0x7F);
+    if (auto& count = cs.active_notes[note & 0x7F]; count < 255)
+    {
+      count++;
+      cs.active_note_count++;
+    }
     cs.last_note = note;
     cs.last_note_on_seq = ++alloc_sequence;
     return ch;
@@ -865,7 +871,7 @@ private:
     for (uint8_t ch = first; ch <= last; ++ch)
     {
       auto& cs = channels[ch - 1];
-      if (cs.active_notes.none())
+      if (cs.active_note_count == 0)
       {
         // Free channel
         if (cs.last_note == note && cs.last_note_off_seq > best_same_seq)
@@ -886,18 +892,18 @@ private:
     if (best_free != 0)
       return best_free;
 
-    // All channels occupied: share the one with the fewest notes,
-    // and among these the one whose last note is the oldest
+    // All channels occupied: share one, if possible not one which plays the same
+    // note since they could not be told apart, with the fewest notes, and among
+    // these the one whose last note is the oldest
+    const auto rank = [&](uint8_t ch) {
+      const auto& cs = channels[ch - 1];
+      return std::make_tuple(
+          cs.active_notes[note & 0x7F], cs.active_note_count, cs.last_note_on_seq);
+    };
     uint8_t steal = first;
     for (uint8_t ch = first; ch <= last; ++ch)
-    {
-      const auto& cs = channels[ch - 1];
-      const auto& best = channels[steal - 1];
-      if (cs.active_notes.count() < best.active_notes.count()
-          || (cs.active_notes.count() == best.active_notes.count()
-              && cs.last_note_on_seq < best.last_note_on_seq))
+      if (rank(ch) < rank(steal))
         steal = ch;
-    }
     return steal;
   }
 
@@ -909,9 +915,11 @@ private:
     // Late Note Offs, for notes which were stopped already, do not free the
     // channel of a newer one
     auto& cs = channels[channel - 1];
-    if (!cs.active_notes.test(note & 0x7F))
+    auto& count = cs.active_notes[note & 0x7F];
+    if (count == 0)
       return;
-    cs.active_notes.reset(note & 0x7F);
+    count--;
+    cs.active_note_count--;
     cs.last_note_off_seq = ++alloc_sequence;
   }
 
