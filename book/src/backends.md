@@ -64,13 +64,13 @@ Without the runtime, or when the user has put Windows in Legacy MIDI API mode, t
 
 ### Building
 
-CMake generates the API projection from the pinned `Windows.Devices.Midi2 0.99.92-preview.11` NuGet package (about 100 MB, downloaded at configure time). Microsoft has published newer packages since: an application built against this one also runs with a newer runtime, so deploy the version that [Microsoft currently recommends](https://github.com/microsoft/MIDI/releases). If the download fails, a warning is printed and libremidi is built without this backend.
+CMake generates the API projection from the pinned `Windows.Devices.Midi2 0.99.92-preview.11` NuGet package (about 100 MB, downloaded at configure time). Microsoft has published newer packages since: an application built against this one also runs with a newer runtime, so deploy the version that [Microsoft currently recommends](https://github.com/microsoft/MIDI/releases). If the download still fails after a few attempts, CMake stops with an error: set `LIBREMIDI_WINMIDI_HEADERS_ZIP` to a local copy of the package, or `LIBREMIDI_NO_WINMIDI=ON` to build without this backend.
 
 | CMake variable | Role |
 |---|---|
 | `LIBREMIDI_NO_WINMIDI=ON` | Disables the backend. |
 | `LIBREMIDI_DOWNLOAD_CPPWINRT=OFF` | Forbids the download. The backend is then only built with `LIBREMIDI_WINMIDI_HEADERS_ZIP`. |
-| `LIBREMIDI_WINMIDI_HEADERS_ZIP` | Path of a local copy of the `Windows.Devices.Midi2` NuGet package, for offline builds. Packages of the former out-of-box SDK (`Microsoft.Windows.Devices.Midi2`) are refused. |
+| `LIBREMIDI_WINMIDI_HEADERS_ZIP` | Path of a local copy of the `Windows.Devices.Midi2` NuGet package, for offline builds. Packages of the former out-of-box SDK (`Microsoft.Windows.Devices.Midi2`) are refused. CMake stops with an error when the file is missing or is not this package, or when the C++/WinRT headers, `cppwinrt` or the Windows SDK metadata are not found. |
 | `CPPWINRT_PATH` | Directory of the C++/WinRT base headers (`winrt/base.h`). Found in the Windows SDK or in the toolchain (MSYS2) by default. |
 | `CPPWINRT_TOOL` | The `cppwinrt` generator. It must be the release that produced the headers in `CPPWINRT_PATH`. |
 
