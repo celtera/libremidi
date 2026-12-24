@@ -22,6 +22,7 @@
   - [Timestamping](./timestamping.md)
 - [Queue vs callbacks](./queue.md)
 - [Computer keyboard input](./keyboard.md)
+- [MPE](./mpe.md)
 
 # Reference
 - [Backends](./backends.md)
