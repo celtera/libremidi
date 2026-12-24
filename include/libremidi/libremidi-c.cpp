@@ -177,7 +177,7 @@ int libremidi_midi_observer_new(
     const libremidi_observer_configuration* c, libremidi_api_configuration* api,
     libremidi_midi_observer_handle** out)
 {
-  if (!out || !c)
+  if (!out || !c || !api)
     return -EINVAL;
 
   libremidi::observer_configuration conf;
@@ -270,7 +270,7 @@ int libremidi_midi_in_new(
     const libremidi_midi_configuration* c, const libremidi_api_configuration* api,
     libremidi_midi_in_handle** out)
 {
-  if (!out || !c)
+  if (!out || !c || !api)
     return -EINVAL;
   if (!c->virtual_port && !c->in_port)
     return -EINVAL;
@@ -425,7 +425,7 @@ int libremidi_midi_out_new(
     const libremidi_midi_configuration* c, const libremidi_api_configuration* api,
     libremidi_midi_out_handle** out)
 {
-  if (!out || !c)
+  if (!out || !c || !api)
     return -EINVAL;
   if (!c->virtual_port && !c->out_port)
     return -EINVAL;

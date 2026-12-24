@@ -99,11 +99,16 @@ TEST_CASE("sending chunked messages", "[midi_out]")
     return true;
   }}}};
 
-  if (auto ports
+  // Only to a virtual card (snd-virmidi): this must not write to real hardware
+  const auto ports
       = libremidi::observer{{}, libremidi::alsa_raw_observer_configuration{}}.get_output_ports();
-      ports.size() > 0)
+  const auto port = std::find_if(ports.begin(), ports.end(), [](const auto& p) {
+    return p.device_name.find("Virtual Raw MIDI") != std::string::npos
+           || p.device_name.find("VirMIDI") != std::string::npos;
+  });
+  if (port != ports.end())
   {
-    midi.open_port(ports.front());
+    midi.open_port(*port);
 
     unsigned char data[16384]{};
     midi.send_message(std::span<unsigned char>(data, 16384));
@@ -112,7 +117,7 @@ TEST_CASE("sending chunked messages", "[midi_out]")
   }
   else
   {
-    WARN("No MIDI output found, skipping test");
+    WARN("No virtual MIDI card (snd-virmidi) found, skipping test");
   }
 }
 #endif
