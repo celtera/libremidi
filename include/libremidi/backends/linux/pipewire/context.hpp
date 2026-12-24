@@ -443,6 +443,10 @@ public:
     return out;
   }
 
+  // Called on the loop thread: `broken` when the connection to the daemon is
+  // lost, after every port and node was reported as removed. It does not come
+  // back by itself unless auto_reconnect is set: make the objects which used
+  // it again, from another thread. shared_context() then gives a new one.
   [[nodiscard]] subscription on_state_changed(std::function<void(connection_state)> fn)
   {
     return add_subscriber(m_subs_state, std::move(fn));
@@ -612,6 +616,10 @@ private:
 
   std::atomic<connection_state> m_state{connection_state::connecting};
   std::atomic<std::uint32_t> m_generation{0};
+
+  // The loss of the current connection was dispatched. Loop thread only, or
+  // while the loop does not run.
+  bool m_loss_reported{false};
 
   std::thread m_supervisor;
   std::mutex m_supervisor_mtx;
@@ -793,6 +801,7 @@ private:
       return false;
 
     install_registry_listener();
+    m_loss_reported = false;
 
     // Start *after* listeners are installed or we race the event burst.
     if (m_cfg.kind == loop_kind::thread && m_owns_loop)
@@ -975,6 +984,35 @@ private:
     self->m_sync_error.store(res, std::memory_order_release);
     self->m_state.store(connection_state::broken, std::memory_order_release);
     self->wake_sync_waiter();
+    self->on_connection_lost();
+  }
+
+  // The daemon will never send a global_remove over a dead connection: drop its
+  // graph, say that every port and node is removed, then that the connection is
+  // broken. Runs on the loop thread like the registry events. The proxies stay
+  // in m_bound_* for tear_down() to destroy.
+  void on_connection_lost() noexcept
+  {
+    // Not deduced from m_state: a sync which timed out made it `broken` without
+    // telling anyone.
+    if (std::exchange(m_loss_reported, true))
+      return;
+
+    std::vector<std::uint32_t> ports, nodes;
+    for (const auto& [id, b] : m_bound_ports)
+      ports.push_back(id);
+    for (const auto& [id, b] : m_bound_nodes)
+      nodes.push_back(id);
+    {
+      std::lock_guard lock{m_graph_mtx};
+      m_nodes.clear();
+    }
+
+    for (auto id : ports)
+      dispatch_port_removed(id);
+    for (auto id : nodes)
+      dispatch_node_removed(id);
+    dispatch_state(connection_state::broken);
   }
 
   // Wakes do_sync_thread(), which waits on m_sync_cv. Runs from the worker

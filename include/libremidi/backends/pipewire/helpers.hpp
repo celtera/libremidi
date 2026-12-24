@@ -252,6 +252,12 @@ struct pipewire_helpers
   {
     assert(this->ctx);
 
+    // The ports which exist already are not announced, but their removal is.
+    for (const auto& node : this->ctx->snapshot().nodes)
+      for (const auto* bucket : {&node.inputs, &node.outputs})
+        for (const auto& port : *bucket)
+          this->port_cache[port.id] = port;
+
     sub_added = this->ctx->on_port_added(
         [this, kind, &conf](const libremidi::pipewire::port_info& port) {
           if (!port_matches(port, kind))
