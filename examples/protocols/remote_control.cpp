@@ -147,9 +147,6 @@ int main(int argc, char * argv[])
   // Initialize the midi in port
   libremidi::midi_in midi_in{
       {
-          // Note, it's important to allow for sysex to pass through, otherwise
-          // not all messages from the device come through
-          .ignore_sysex = false,
           .on_message = [&](const libremidi::message& message) {
 
             if (observe_incoming_messages){
@@ -160,7 +157,8 @@ int main(int argc, char * argv[])
             }
 
             rcp.on_midi(message);
-          }
+          },
+          .ignore_sysex = false,
     },
 api
   };
