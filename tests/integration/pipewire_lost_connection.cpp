@@ -187,6 +187,34 @@ int main()
     return out;
   };
 
+  // 0. A single old port, still open when a new object is made: the connection
+  //    that it was made on must outlive it. This crashed when it was closed.
+  {
+    auto old_output = make_port();
+    daemon.kill();
+    if (!daemon.start())
+    {
+      std::fprintf(stderr, "FAIL: the daemon did not start again\n");
+      return EXIT_FAILURE;
+    }
+    counting_observer fresh;
+    auto new_output = make_port();
+    check(eventually([&] { return fresh.added == 1; }), "a new port next to a single old one");
+    old_output.reset();
+
+    libremidi::midi_in old_input{
+        libremidi::input_configuration{.on_message = [](const libremidi::message&) {}},
+        libremidi::pipewire_input_configuration{}};
+    (void)old_input.open_virtual_port("lost-connection-in");
+    new_output.reset();
+    daemon.kill();
+    if (!daemon.start())
+      return EXIT_FAILURE;
+    new_output = make_port();
+    (void)old_input.close_port();
+    check(true, "single old ports can be closed");
+  }
+
   counting_observer before; // sees the port appear
   auto port = make_port();
   if (!eventually([&] { return before.added == 1; }))

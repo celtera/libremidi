@@ -21,23 +21,9 @@ std::shared_ptr<context> shared_context(context::config cfg) noexcept
     if (p->ok())
       return context::make_shared_holder(std::move(p));
 
-    // The cache holds a broken context for as long as any holder refers to it,
-    // so it has to be revived here or dropped. Rebuilding in place keeps the
-    // existing holders' subscriptions; this is noexcept, hence the catch.
-    bool revived = false;
-    try
-    {
-      revived = p->reconnect();
-    }
-    catch (...)
-    {
-      revived = false;
-    }
-    if (revived)
-      return context::make_shared_holder(std::move(p));
-
-    // reconnect() refuses on the loop thread and fails when the daemon is
-    // gone; a new context still serves this caller better than a dead one.
+    // Never rebuilt in place: whoever still holds it may have ports, streams
+    // or proxies on its core and its loop, which reconnect() would free. The
+    // old context lives until its last holder lets it go.
     weak.reset();
   }
 
