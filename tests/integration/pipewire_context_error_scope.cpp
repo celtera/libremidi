@@ -35,6 +35,14 @@ static void arm_watchdog(int seconds)
       .detach();
 }
 
+// The proxy of a failed request still belongs to the caller. Must be destroyed
+// before the connection it was made on.
+static void destroy(lpw::context& ctx, void* proxy)
+{
+  if (proxy)
+    ctx.with_lock([&] { lpw::load().proxy_destroy(static_cast<pw_proxy*>(proxy)); });
+}
+
 static int check_survived(lpw::context& ctx, const char* what)
 {
   // The sync round-trip must still complete: the object error does not cancel
@@ -87,14 +95,16 @@ int main()
       return 0;
     }
 
+    void* proxy{};
     ctx->with_lock(
         [&]
         {
-          (void)pw_registry_bind(
+          proxy = pw_registry_bind(
               ctx->registry(), 0xFFFFFF00u, PW_TYPE_INTERFACE_Node, PW_VERSION_NODE, 0);
         });
 
     failures += check_survived(*ctx, "pw_registry_bind() of an unknown global");
+    destroy(*ctx, proxy);
   }
 
   // 2. Creating an object from a factory the daemon does not have, which is
@@ -107,15 +117,17 @@ int main()
       return 0;
     }
 
+    void* proxy{};
     ctx->with_lock(
         [&]
         {
-          (void)pw_core_create_object(
+          proxy = pw_core_create_object(
               ctx->pw_core_ptr(), "libremidi-no-such-factory", PW_TYPE_INTERFACE_Node,
               PW_VERSION_NODE, nullptr, 0);
         });
 
     failures += check_survived(*ctx, "pw_core_create_object() with an unknown factory");
+    destroy(*ctx, proxy);
   }
 
   // 3. The context must keep working afterwards, not just report connected.
@@ -124,10 +136,11 @@ int main()
     if (!ctx || !ctx->ok())
       return failures == 0 ? 0 : EXIT_FAILURE;
 
+    void* proxy{};
     ctx->with_lock(
         [&]
         {
-          (void)pw_registry_bind(
+          proxy = pw_registry_bind(
               ctx->registry(), 0xFFFFFF01u, PW_TYPE_INTERFACE_Node, PW_VERSION_NODE, 0);
         });
 
@@ -147,6 +160,7 @@ int main()
       std::fflush(stderr);
       ++failures;
     }
+    destroy(*ctx, proxy);
   }
 
   if (failures != 0)
