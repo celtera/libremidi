@@ -1449,7 +1449,7 @@ TEST_CASE("MPE channel sharing", "[mpe]")
     const auto ch = proc.send_note_on(mpe::zone_type::lower, 60, 100);
     proc.on_midi(mpe::make_note_off(ch, 72, 0));
     proc.on_midi(mpe::make_note_on(ch, 72, 0));
-    REQUIRE(proc.channels[ch - 1].active_notes.count() == 1);
+    REQUIRE(proc.channels[ch - 1].active_note_count == 1);
     REQUIRE(proc.send_note_on(mpe::zone_type::lower, 60, 100) != ch);
   }
 }
@@ -1711,4 +1711,33 @@ TEST_CASE("MPE reset all controllers", "[mpe]")
     REQUIRE(libremidi::get_if<mpe::zone_pressure>(&events[1]) != nullptr);
     REQUIRE(libremidi::get_if<mpe::zone_control_change>(&events[2]) != nullptr);
   }
+}
+
+TEST_CASE("MPE the same note played several times", "[mpe]")
+{
+  using mpe = libremidi::mpe_protocol;
+  constexpr auto lower = mpe::zone_type::lower;
+
+  libremidi::mpe_processor proc{{.midi_out = [](libremidi::message&&) {}, .on_event = {}}};
+  proc.configure_zone(lower, 2);
+  const auto ch1 = proc.send_note_on(lower, 60, 100);
+  const auto ch2 = proc.send_note_on(lower, 64, 100);
+
+  // Not on the channel which plays it already, even with more notes on the other
+  proc.send_note_on(lower, 65, 100); // On ch1, the oldest
+  proc.send_note_off(ch1, 65, 64);
+  proc.send_note_on(lower, 60, 100);
+  REQUIRE(proc.channels[ch1 - 1].active_note_count == 1);
+  REQUIRE(proc.channels[ch2 - 1].active_note_count == 2);
+
+  // Both play it: the channel is free when each of them is released
+  const auto third = proc.send_note_on(lower, 60, 100);
+  REQUIRE(third == ch1);
+  REQUIRE(proc.channels[ch1 - 1].active_note_count == 2);
+  proc.send_note_off(ch1, 60, 64);
+  REQUIRE(proc.channels[ch1 - 1].active_note_count == 1);
+  proc.send_note_off(ch1, 60, 64);
+  proc.send_note_off(ch1, 60, 64); // One too many
+  REQUIRE(proc.channels[ch1 - 1].active_note_count == 0);
+  REQUIRE(proc.send_note_on(lower, 72, 100) == ch1);
 }
