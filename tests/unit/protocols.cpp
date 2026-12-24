@@ -1508,3 +1508,131 @@ TEST_CASE("MPE RPN null", "[mpe]")
   REQUIRE(sent[4].bytes == msgs[0].bytes);
   REQUIRE(sent[5].bytes == msgs[1].bytes);
 }
+
+TEST_CASE("MPE RPN bytes can come in any order", "[mpe]")
+{
+  libremidi::mpe_processor proc{{.midi_out = [](libremidi::message&&) {}, .on_event = {}}};
+
+  proc.on_midi(libremidi::message{0xB0, 100, 0x06}); // LSB first
+  proc.on_midi(libremidi::message{0xB0, 6, 5});      // Not selected yet
+  REQUIRE(proc.lower_zone.num_member_channels == 0);
+  proc.on_midi(libremidi::message{0xB0, 101, 0x00});
+  proc.on_midi(libremidi::message{0xB0, 6, 7});
+  REQUIRE(proc.lower_zone.num_member_channels == 7);
+
+  // Deselected by the null RPN, also in the other order
+  proc.on_midi(libremidi::message{0xB0, 100, 0x7F});
+  proc.on_midi(libremidi::message{0xB0, 101, 0x7F});
+  proc.on_midi(libremidi::message{0xB0, 6, 3});
+  REQUIRE(proc.lower_zone.num_member_channels == 7);
+}
+
+TEST_CASE("MPE a new zone takes channels from the other one", "[mpe]")
+{
+  using mpe = libremidi::mpe_protocol;
+
+  std::vector<mpe::event_variant> events;
+  std::vector<libremidi::message> sent;
+  libremidi::mpe_processor proc{{
+      .midi_out = [&](libremidi::message&& m) { sent.push_back(std::move(m)); },
+      .on_event = [&](const auto& v) { events.push_back(v); },
+      .lower_zone = {mpe::zone_type::lower, 1, 7, 2, 24}, // Ch2-8
+  }};
+  proc.on_midi(libremidi::message{0x91, 60, 100}); // ch2, stays
+  proc.on_midi(libremidi::message{0x97, 64, 100}); // ch8, leaves
+  events.clear();
+
+  const bool received = GENERATE(true, false);
+  if (received)
+    for (auto& m : mpe::make_mcm(mpe::zone_type::upper, 10)) // Ch6-15
+      proc.on_midi(m);
+  else
+    proc.configure_zone(mpe::zone_type::upper, 10);
+
+  REQUIRE(proc.upper_zone.num_member_channels == 10);
+  REQUIRE(proc.lower_zone.num_member_channels == 4); // Ch2-5
+  REQUIRE(proc.lower_zone.member_pb_sensitivity == 24);
+
+  // The note on the channel which leaves is stopped, the other one goes on
+  REQUIRE(events.size() >= 2);
+  auto* off = libremidi::get_if<mpe::note_off>(&events[0]);
+  REQUIRE(off != nullptr);
+  REQUIRE(off->channel == 8);
+  REQUIRE(off->note == 64);
+  auto* conf = libremidi::get_if<mpe::zone_configured>(&events[1]);
+  REQUIRE(conf != nullptr);
+  REQUIRE(conf->zone == mpe::zone_type::lower);
+  REQUIRE(conf->num_member_channels == 4);
+  REQUIRE(proc.note_count == 1);
+  REQUIRE(proc.notes[0].channel == 2);
+
+  // Nothing is sent on the manager channel of the zone which keeps channels
+  for (const auto& m : sent)
+    REQUIRE(m.get_channel() != 1);
+}
+
+TEST_CASE("MPE zone changes stop the notes", "[mpe]")
+{
+  using mpe = libremidi::mpe_protocol;
+
+  std::vector<mpe::event_variant> events;
+  libremidi::mpe_processor proc{{
+      .midi_out = [](libremidi::message&&) {},
+      .on_event = [&](const auto& v) { events.push_back(v); },
+      .lower_zone = {mpe::zone_type::lower, 1, 7, 2, 48},
+  }};
+  proc.on_midi(libremidi::message{0x91, 60, 100});
+  events.clear();
+
+  for (auto& m : mpe::make_mcm(mpe::zone_type::lower, 0))
+    proc.on_midi(m);
+  REQUIRE(events.size() == 2);
+  auto* off = libremidi::get_if<mpe::note_off>(&events[0]);
+  REQUIRE(off != nullptr);
+  REQUIRE(off->note == 60);
+  REQUIRE(libremidi::get_if<mpe::zone_configured>(&events[1]) != nullptr);
+}
+
+TEST_CASE("MPE notes of velocity 0 are not sent", "[mpe]")
+{
+  using mpe = libremidi::mpe_protocol;
+
+  int sent = 0;
+  libremidi::mpe_processor proc{{.midi_out = [&](libremidi::message&&) { sent++; }, .on_event = {}}};
+  proc.configure_zone(mpe::zone_type::lower, 2);
+  sent = 0;
+
+  REQUIRE(proc.send_note_on(mpe::zone_type::lower, 60, 0) == 0);
+  REQUIRE(proc.send_note_on(mpe::zone_type::lower, 60, 0, mpe::note_expression{}) == 0);
+  REQUIRE(sent == 0);
+
+  // They did not take a channel
+  const auto ch1 = proc.send_note_on(mpe::zone_type::lower, 60, 100);
+  const auto ch2 = proc.send_note_on(mpe::zone_type::lower, 64, 100);
+  proc.send_note_off(ch2, 64, 64);
+  REQUIRE(proc.send_note_on(mpe::zone_type::lower, 67, 100) != ch1);
+}
+
+TEST_CASE("MPE every note which is announced can be stopped", "[mpe]")
+{
+  using mpe = libremidi::mpe_protocol;
+
+  int on = 0, off = 0;
+  libremidi::mpe_processor proc{{
+      .midi_out = [](libremidi::message&&) {},
+      .on_event =
+          [&](const mpe::event_variant& v) {
+    on += libremidi::get_if<mpe::note_on>(&v) != nullptr;
+    off += libremidi::get_if<mpe::note_off>(&v) != nullptr;
+  },
+      .lower_zone = {mpe::zone_type::lower, 1, 15, 2, 48},
+  }};
+  for (int ch = 1; ch < 16; ch++)
+    for (int note = 0; note < 128; note++)
+      proc.on_midi(libremidi::message{
+          static_cast<unsigned char>(0x90 | ch), static_cast<unsigned char>(note), 100});
+  proc.on_midi(libremidi::message{0xB0, 123, 0});
+  REQUIRE(on == 15 * 128);
+  REQUIRE(off == on);
+  REQUIRE(proc.note_count == 0);
+}

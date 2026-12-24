@@ -84,6 +84,8 @@ processor.send_note_on(
     mpe::zone_type::lower, 64, 100, {.pitch_bend = 8192, .timbre = 64, .pressure = 0});
 ```
 
-When there are more notes than channels, new notes share the channel with the fewest notes. `send_note_on` returns 0, and sends nothing, when the zone is not configured.
+When there are more notes than channels, new notes share the channel with the fewest notes. `send_note_on` returns 0, and sends nothing, when the zone is not configured or the velocity is 0.
+
+When both zones need the same channels, the one configured last takes them, and the other keeps the rest. The notes which played there are stopped.
 
 See `examples/protocols/mpe.cpp` for a complete example.
