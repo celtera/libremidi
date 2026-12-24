@@ -192,8 +192,6 @@ struct my_xtouch_app
     midi_out = new libremidi::midi_out {{}, api};
     midi_in = new libremidi::midi_in {
         {
-
-            .ignore_sysex = false,
             .on_message = [&](const libremidi::message& message) {
 
               if (observe_incoming_messages){
@@ -204,7 +202,8 @@ struct my_xtouch_app
               }
 
               xtouch->on_midi(message);
-            }
+            },
+            .ignore_sysex = false,
         },
         api
     };
