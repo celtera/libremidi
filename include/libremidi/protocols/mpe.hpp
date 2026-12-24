@@ -269,12 +269,15 @@ struct mpe_processor : libremidi::error_handler
   {
     uint8_t rpn_msb{0x7F};
     uint8_t rpn_lsb{0x7F};
-    bool rpn_set{};
+
+    // The two bytes can come in any order. 0x7F is the null RPN.
+    bool selected() const noexcept { return rpn_msb != 0x7F && rpn_lsb != 0x7F; }
   };
   std::array<rpn_state, 16> channel_rpn{};
 
   // Active note tracking (receiver)
-  static constexpr int max_active_notes = 128;
+  // Room for every note of every member channel: each note_on event has its note_off
+  static constexpr int max_active_notes = mpe_protocol::max_member_channels * 128;
   std::array<mpe_protocol::note_state, max_active_notes> notes{};
   int note_count{};
 
@@ -323,25 +326,9 @@ struct mpe_processor : libremidi::error_handler
     auto& z = get_zone(zone);
     auto& other = get_other_zone(zone);
 
-    // Check for overlap and deactivate the other zone if needed
-    if (num_member_channels > 0 && other.num_member_channels > 0)
-    {
-      uint8_t lower_top
-          = (zone == mpe_protocol::zone_type::lower) ? (1 + num_member_channels)
-                                                     : (1 + other.num_member_channels);
-      uint8_t upper_bottom
-          = (zone == mpe_protocol::zone_type::upper) ? (16 - num_member_channels)
-                                                     : (16 - other.num_member_channels);
-      if (lower_top >= upper_bottom)
-      {
-        // Deactivate the other zone
-        for (auto& msg : mpe_protocol::make_mcm(other.type, 0))
-          configuration.midi_out(std::move(msg));
-        reset_zone(other.type);
-        other.num_member_channels = 0;
-        configuration.on_event(mpe_protocol::zone_configured{other.type, 0});
-      }
-    }
+    if (take_channels(zone, num_member_channels) && other.num_member_channels == 0)
+      for (auto& msg : mpe_protocol::make_mcm(other.type, 0))
+        configuration.midi_out(std::move(msg));
 
     // Send MCM
     for (auto& msg : mpe_protocol::make_mcm(zone, num_member_channels))
@@ -381,12 +368,13 @@ struct mpe_processor : libremidi::error_handler
   }
 
   // Allocate a member channel and send Note On.
-  // Returns the allocated channel (1-16), or 0 if zone is inactive.
+  // Returns the allocated channel (1-16), or 0 if nothing was sent: the zone is
+  // inactive, or the velocity is 0, which means Note Off.
   // The channel keeps the expression of the previous note that used it:
   // use the overload below to set the expression that the note starts with.
   uint8_t send_note_on(mpe_protocol::zone_type zone, uint8_t note, uint8_t velocity)
   {
-    const uint8_t ch = acquire_channel(zone, note);
+    const uint8_t ch = velocity > 0 ? acquire_channel(zone, note) : 0;
     if (ch != 0)
       configuration.midi_out(mpe_protocol::make_note_on(ch, note, velocity));
     return ch;
@@ -397,7 +385,7 @@ struct mpe_processor : libremidi::error_handler
       mpe_protocol::zone_type zone, uint8_t note, uint8_t velocity,
       const mpe_protocol::note_expression& initial)
   {
-    const uint8_t ch = acquire_channel(zone, note);
+    const uint8_t ch = velocity > 0 ? acquire_channel(zone, note) : 0;
     if (ch != 0)
     {
       send_pitch_bend(ch, initial.pitch_bend);
@@ -656,17 +644,9 @@ private:
     {
       case 101: // RPN MSB
         rpn.rpn_msb = value;
-        rpn.rpn_set = false;
         return;
       case 100: // RPN LSB
         rpn.rpn_lsb = value;
-        if (rpn.rpn_msb != 0x7F)
-          rpn.rpn_set = true;
-        // Check for RPN null (101=0x7F, 100=0x7F)
-        if (rpn.rpn_msb == 0x7F && rpn.rpn_lsb == 0x7F)
-        {
-          rpn.rpn_set = false;
-        }
         return;
       case 99: // NRPN MSB
       case 98: // NRPN LSB
@@ -674,14 +654,14 @@ private:
         rpn = {};
         break;
       case 6: // Data Entry MSB
-        if (rpn.rpn_set)
+        if (rpn.selected())
         {
           on_rpn_data_entry(ch, rpn.rpn_msb, rpn.rpn_lsb, value);
           return;
         }
         break;
       case 38: // Data Entry LSB - part of RPN sequence, consume silently
-        if (rpn.rpn_set)
+        if (rpn.selected())
           return;
         break;
     }
@@ -758,23 +738,7 @@ private:
       return;
 
     auto& z = get_zone(zone_type);
-    auto& other = get_other_zone(zone_type);
-
-    // Check for overlap
-    if (num_member_channels > 0 && other.num_member_channels > 0)
-    {
-      uint8_t lower_n = (zone_type == mpe_protocol::zone_type::lower) ? num_member_channels
-                                                                      : other.num_member_channels;
-      uint8_t upper_n = (zone_type == mpe_protocol::zone_type::upper) ? num_member_channels
-                                                                      : other.num_member_channels;
-      if ((1 + lower_n) >= (16 - upper_n))
-      {
-        // Most recently received MCM takes priority; deactivate the other
-        reset_zone(other.type);
-        other.num_member_channels = 0;
-        configuration.on_event(mpe_protocol::zone_configured{other.type, 0});
-      }
-    }
+    take_channels(zone_type, num_member_channels);
 
     reset_zone(zone_type);
     z.num_member_channels = num_member_channels;
@@ -789,30 +753,45 @@ private:
     configuration.on_event(mpe_protocol::zone_configured{zone_type, num_member_channels});
   }
 
+  // The most recent zone takes the channels it needs from the other one, which
+  // keeps the rest and is deactivated when nothing is left (M1-100-UM, 2.2.1).
+  // Returns true if the other zone changed.
+  bool take_channels(mpe_protocol::zone_type zone, uint8_t num_member_channels)
+  {
+    auto& other = get_other_zone(zone);
+    if (num_member_channels == 0)
+      return false;
+
+    // 14 are left when both managers have their own channel
+    const auto left = static_cast<uint8_t>(std::max(0, 14 - num_member_channels));
+    if (other.num_member_channels <= left)
+      return false;
+
+    const auto [first, last] = mpe_protocol::member_channel_range(other);
+    if (other.type == mpe_protocol::zone_type::lower)
+      reset_channels(other.type, first + left, last);
+    else
+      reset_channels(other.type, first, last - left);
+    other.num_member_channels = left;
+    configuration.on_event(mpe_protocol::zone_configured{other.type, left});
+    return true;
+  }
+
   void reset_zone(mpe_protocol::zone_type zone_type)
   {
-    auto& z = get_zone(zone_type);
+    const auto& z = get_zone(zone_type);
     if (z.num_member_channels == 0)
       return;
 
-    auto [first, last] = mpe_protocol::member_channel_range(z);
+    const auto [first, last] = mpe_protocol::member_channel_range(z);
+    reset_channels(zone_type, first, last);
+  }
 
-    // Remove all active notes in this zone's member channels
-    for (int i = 0; i < note_count;)
-    {
-      if (notes[i].channel >= first && notes[i].channel <= last)
-      {
-        notes[i] = notes[note_count - 1];
-        note_count--;
-      }
-      else
-      {
-        i++;
-      }
-    }
-
-    // Reset channel allocation state for this zone's channels
-    for (uint8_t ch = first; ch <= last; ++ch)
+  // Stop the notes and forget the state of channels which enter or leave a zone
+  void reset_channels(mpe_protocol::zone_type zone, int first, int last)
+  {
+    release_active_notes(zone, static_cast<uint8_t>(first), static_cast<uint8_t>(last));
+    for (int ch = first; ch <= last; ++ch)
     {
       channels[ch - 1] = {};
       channel_expression[ch - 1] = {};
