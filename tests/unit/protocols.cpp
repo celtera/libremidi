@@ -1449,7 +1449,7 @@ TEST_CASE("MPE channel sharing", "[mpe]")
     const auto ch = proc.send_note_on(mpe::zone_type::lower, 60, 100);
     proc.on_midi(mpe::make_note_off(ch, 72, 0));
     proc.on_midi(mpe::make_note_on(ch, 72, 0));
-    REQUIRE(proc.channels[ch - 1].active_note_count == 1);
+    REQUIRE(proc.channels[ch - 1].active_notes.count() == 1);
     REQUIRE(proc.send_note_on(mpe::zone_type::lower, 60, 100) != ch);
   }
 }
@@ -1635,4 +1635,80 @@ TEST_CASE("MPE every note which is announced can be stopped", "[mpe]")
   REQUIRE(on == 15 * 128);
   REQUIRE(off == on);
   REQUIRE(proc.note_count == 0);
+}
+
+TEST_CASE("MPE stopping a zone frees the channels of the sent notes", "[mpe]")
+{
+  using mpe = libremidi::mpe_protocol;
+  constexpr auto lower = mpe::zone_type::lower;
+
+  libremidi::mpe_processor proc{{.midi_out = [](libremidi::message&&) {}, .on_event = {}}};
+  proc.configure_zone(lower, 2);
+
+  const auto old1 = proc.send_note_on(lower, 60, 100);
+  const auto old2 = proc.send_note_on(lower, 64, 100);
+  proc.send_note_on(lower, 67, 100);
+  proc.send_zone_control(lower, static_cast<uint8_t>(GENERATE(120, 123)), 0);
+
+  const auto ch1 = proc.send_note_on(lower, 70, 100);
+  const auto ch2 = proc.send_note_on(lower, 71, 100);
+  REQUIRE(ch1 != ch2);
+
+  // The keys of the stopped notes are released later: the new notes keep their channel
+  proc.send_note_off(old1, 60, 64);
+  proc.send_note_off(old2, 64, 64);
+  proc.send_note_off(ch2, 71, 64);
+  REQUIRE(proc.send_note_on(lower, 72, 100) == ch2);
+}
+
+TEST_CASE("MPE reset all controllers", "[mpe]")
+{
+  using mpe = libremidi::mpe_protocol;
+
+  std::vector<mpe::event_variant> events;
+  libremidi::mpe_processor proc{{
+      .midi_out = [](libremidi::message&&) {},
+      .on_event = [&](const auto& v) { events.push_back(v); },
+  }};
+  for (auto& m : mpe::make_mcm(mpe::zone_type::lower, 7))
+    proc.on_midi(m);
+
+  SECTION("deselects the RPN")
+  {
+    proc.on_midi(libremidi::message{0xB0, 121, 0});
+    proc.on_midi(libremidi::message{0xB0, 6, 2});
+    REQUIRE(proc.lower_zone.num_member_channels == 7);
+  }
+
+  SECTION("resets the pitch bend and the pressure of a member channel, not its timbre")
+  {
+    proc.on_midi(libremidi::message{0xE1, 0, 100});
+    proc.on_midi(libremidi::message{0xD1, 90});
+    proc.on_midi(libremidi::message{0xB1, 74, 80});
+    events.clear();
+    proc.on_midi(libremidi::message{0xB1, 121, 0});
+    REQUIRE(events.size() == 2);
+    auto* bend = libremidi::get_if<mpe::note_pitch_bend>(&events[0]);
+    REQUIRE(bend != nullptr);
+    REQUIRE(bend->channel == 2);
+    REQUIRE(bend->value == 8192);
+    auto* pressure = libremidi::get_if<mpe::note_pressure>(&events[1]);
+    REQUIRE(pressure != nullptr);
+    REQUIRE(pressure->value == 0);
+
+    proc.on_midi(libremidi::message{0x91, 60, 100});
+    REQUIRE(proc.notes[0].pitch_bend == 8192);
+    REQUIRE(proc.notes[0].pressure == 0);
+    REQUIRE(proc.notes[0].timbre == 80);
+  }
+
+  SECTION("resets those of the zone on the manager channel")
+  {
+    events.clear();
+    proc.on_midi(libremidi::message{0xB0, 121, 0});
+    REQUIRE(events.size() == 3);
+    REQUIRE(libremidi::get_if<mpe::zone_pitch_bend>(&events[0]) != nullptr);
+    REQUIRE(libremidi::get_if<mpe::zone_pressure>(&events[1]) != nullptr);
+    REQUIRE(libremidi::get_if<mpe::zone_control_change>(&events[2]) != nullptr);
+  }
 }

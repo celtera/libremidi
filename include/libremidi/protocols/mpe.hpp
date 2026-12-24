@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bitset>
 #include <cassert>
 #include <cstdint>
 #include <cstdio>
@@ -288,7 +289,7 @@ struct mpe_processor : libremidi::error_handler
   // Channel allocation state (sender)
   struct channel_alloc_state
   {
-    int active_note_count{};
+    std::bitset<128> active_notes{};
     uint8_t last_note{};
     uint32_t last_note_on_seq{};
     uint32_t last_note_off_seq{};
@@ -399,7 +400,7 @@ struct mpe_processor : libremidi::error_handler
   void send_note_off(uint8_t channel, uint8_t note, uint8_t velocity)
   {
     configuration.midi_out(mpe_protocol::make_note_off(channel, note, velocity));
-    release_channel(channel);
+    release_channel(channel, note);
   }
 
   void send_pitch_bend(uint8_t channel, uint16_t value)
@@ -440,6 +441,18 @@ struct mpe_processor : libremidi::error_handler
     auto& z = get_zone(zone);
     configuration.midi_out(
         libremidi::channel_events::control_change(z.manager_channel, cc, value));
+
+    if (z.num_member_channels > 0 && (cc == 120 || cc == 123)) // All Sound Off, All Notes Off
+    {
+      const auto [first, last] = mpe_protocol::member_channel_range(z);
+      for (int ch = first; ch <= last; ++ch)
+      {
+        auto& cs = channels[ch - 1];
+        if (cs.active_notes.any())
+          cs.last_note_off_seq = ++alloc_sequence;
+        cs.active_notes.reset();
+      }
+    }
   }
 
   void send_zone_program(mpe_protocol::zone_type zone, uint8_t program)
@@ -653,6 +666,11 @@ private:
         // The next data entry is for the NRPN, not for the last RPN
         rpn = {};
         break;
+      case 121: // Reset All Controllers, as defined by MIDI RP-015
+        rpn = {};
+        if (zone)
+          reset_controllers(ch, *zone, is_manager);
+        break;
       case 6: // Data Entry MSB
         if (rpn.selected())
         {
@@ -699,6 +717,22 @@ private:
     else if (is_manager)
     {
       configuration.on_event(mpe_protocol::zone_control_change{zone->type, cc, value});
+    }
+  }
+
+  void reset_controllers(uint8_t ch, const mpe_protocol::zone_config& zone, bool is_manager)
+  {
+    if (is_manager)
+    {
+      configuration.on_event(mpe_protocol::zone_pitch_bend{zone.type, 8192});
+      configuration.on_event(mpe_protocol::zone_pressure{zone.type, 0});
+    }
+    else
+    {
+      update_note_pitch_bend(ch, 8192);
+      update_note_pressure(ch, 0);
+      configuration.on_event(mpe_protocol::note_pitch_bend{zone.type, ch, 8192});
+      configuration.on_event(mpe_protocol::note_pressure{zone.type, ch, 0});
     }
   }
 
@@ -806,7 +840,7 @@ private:
       return 0;
 
     auto& cs = channels[ch - 1];
-    cs.active_note_count++;
+    cs.active_notes.set(note & 0x7F);
     cs.last_note = note;
     cs.last_note_on_seq = ++alloc_sequence;
     return ch;
@@ -831,7 +865,7 @@ private:
     for (uint8_t ch = first; ch <= last; ++ch)
     {
       auto& cs = channels[ch - 1];
-      if (cs.active_note_count == 0)
+      if (cs.active_notes.none())
       {
         // Free channel
         if (cs.last_note == note && cs.last_note_off_seq > best_same_seq)
@@ -859,21 +893,25 @@ private:
     {
       const auto& cs = channels[ch - 1];
       const auto& best = channels[steal - 1];
-      if (cs.active_note_count < best.active_note_count
-          || (cs.active_note_count == best.active_note_count
+      if (cs.active_notes.count() < best.active_notes.count()
+          || (cs.active_notes.count() == best.active_notes.count()
               && cs.last_note_on_seq < best.last_note_on_seq))
         steal = ch;
     }
     return steal;
   }
 
-  void release_channel(uint8_t channel)
+  void release_channel(uint8_t channel, uint8_t note)
   {
     if (channel == 0 || channel > 16)
       return;
+
+    // Late Note Offs, for notes which were stopped already, do not free the
+    // channel of a newer one
     auto& cs = channels[channel - 1];
-    if (cs.active_note_count > 0)
-      cs.active_note_count--;
+    if (!cs.active_notes.test(note & 0x7F))
+      return;
+    cs.active_notes.reset(note & 0x7F);
     cs.last_note_off_seq = ++alloc_sequence;
   }
 
