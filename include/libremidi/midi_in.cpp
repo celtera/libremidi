@@ -109,7 +109,7 @@ make_midi1_in(const input_configuration& base_conf)
   // No MIDI 1 backend, try the MIDI 2 ones with a wrap:
   {
     auto c2 = convert_midi1_to_midi2_input_configuration(base_conf);
-    if (auto impl = select_backend(available_ump_apis(), failed, [&](libremidi::API api) {
+    if (auto impl = select_backend(automatic_ump_apis(), failed, [&](libremidi::API api) {
       return make_midi_in(c2, midi_in_configuration_for(api), midi2::available_backends);
     }))
       return impl;
@@ -187,7 +187,7 @@ LIBREMIDI_STATIC_INLINE_IMPLEMENTATION std::unique_ptr<midi_in_api>
 make_midi2_in(const ump_input_configuration& base_conf)
 {
   std::unique_ptr<midi_in_api> failed;
-  if (auto impl = select_backend(available_ump_apis(), failed, [&](libremidi::API api) {
+  if (auto impl = select_backend(automatic_ump_apis(), failed, [&](libremidi::API api) {
     return make_midi_in(base_conf, midi_in_configuration_for(api), midi2::available_backends);
   }))
     return impl;

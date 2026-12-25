@@ -39,7 +39,7 @@ make_midi_out(const output_configuration& base_conf)
   std::unique_ptr<midi_out_api> failed;
   if (auto impl = select_backend(available_apis(), failed, create))
     return impl;
-  if (auto impl = select_backend(available_ump_apis(), failed, create))
+  if (auto impl = select_backend(automatic_ump_apis(), failed, create))
     return impl;
   if (failed)
     return failed;

@@ -21,7 +21,7 @@ LIBREMIDI_STATIC_INLINE_IMPLEMENTATION std::unique_ptr<observer_api> make_observ
   std::unique_ptr<observer_api> failed;
   if (auto impl = select_backend(available_apis(), failed, create))
     return impl;
-  if (auto impl = select_backend(available_ump_apis(), failed, create))
+  if (auto impl = select_backend(automatic_ump_apis(), failed, create))
     return impl;
   if (failed)
     return failed;

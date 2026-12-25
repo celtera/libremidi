@@ -23,7 +23,7 @@ struct backend
   // and the packets go through unchanged. Servers that know the flag (PipeWire 1.4 and
   // later) also convert for MIDI 1 clients; with the others, such as jack2, a MIDI 1
   // client that connects to one of these ports gets the UMP bytes as they are.
-  // Whether to connect is left to the clients.
+  // So there this back-end has to be asked for: see automatic_ump_apis.
   static inline bool available() noexcept { return libjack::instance().available; }
 };
 }

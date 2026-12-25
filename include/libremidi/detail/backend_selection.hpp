@@ -1,5 +1,6 @@
 #pragma once
 #include <libremidi/api.hpp>
+#include <libremidi/backends.hpp>
 #include <libremidi/config.hpp>
 #include <libremidi/error.hpp>
 
@@ -26,6 +27,19 @@ NAMESPACE_LIBREMIDI
       default:
         return false;
     }
+  }
+
+  // The MIDI 2 back-ends that can be used without having been asked for.
+  // JACK_UMP is not one when the server does not convert: the MIDI 1 clients that
+  // connect to its ports would get packets that they cannot read.
+  inline std::vector<libremidi::API> automatic_ump_apis()
+  {
+    auto apis = available_ump_apis();
+#if defined(LIBREMIDI_JACK)
+    if (!libjack::instance().converts_ump())
+      std::erase(apis, libremidi::API::JACK_UMP);
+#endif
+    return apis;
   }
 
   // Automatic selection: gives the first object whose client opens, or null.

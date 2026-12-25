@@ -94,6 +94,29 @@ TEST_CASE("raw I/O is selected when nothing else is available", "[selection]")
 }
 
 #if defined(LIBREMIDI_JACK)
+TEST_CASE("the JACK versions that convert UMP for MIDI 1 clients", "[selection][jack]")
+{
+  using libremidi::libjack;
+  STATIC_CHECK_FALSE(libjack::version_converts_ump(0, 0, 0)); // some builds of jack2
+  STATIC_CHECK_FALSE(libjack::version_converts_ump(0, 126, 0));
+  STATIC_CHECK_FALSE(libjack::version_converts_ump(1, 9, 22));
+  STATIC_CHECK_FALSE(libjack::version_converts_ump(3, 0, 9)); // PipeWire 0.9
+  STATIC_CHECK_FALSE(libjack::version_converts_ump(3, 1, 3));
+  STATIC_CHECK(libjack::version_converts_ump(3, 1, 4));
+  STATIC_CHECK(libjack::version_converts_ump(3, 2, 0));
+  STATIC_CHECK(libjack::version_converts_ump(4, 0, 0));
+}
+
+TEST_CASE("JACK UMP is only automatic when the server converts", "[selection][jack]")
+{
+  const auto& jack = libremidi::libjack::instance();
+  const auto has = [](const std::vector<API>& apis) {
+    return std::find(apis.begin(), apis.end(), API::JACK_UMP) != apis.end();
+  };
+  CHECK(has(libremidi::available_ump_apis()) == jack.available);
+  CHECK(has(libremidi::automatic_ump_apis()) == jack.converts_ump());
+}
+
 TEST_CASE("an observer tells whether its client opened", "[selection][jack]")
 {
   const auto& jack = libremidi::libjack::instance();
