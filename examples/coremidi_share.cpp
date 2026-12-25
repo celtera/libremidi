@@ -13,8 +13,9 @@ struct my_app
 {
   MIDIClientRef handle;
 
-  std::vector<libremidi::midi_in> midiin;
+  // The inputs send to the outputs: they are destroyed first
   std::vector<libremidi::midi_out> midiout;
+  std::vector<libremidi::midi_in> midiin;
 
   my_app()
   {
@@ -51,9 +52,15 @@ struct my_app
 };
 
 int main()
+try
 {
   my_app app{};
 
   for (;;)
     std::this_thread::sleep_for(std::chrono::seconds(1));
+}
+catch (const std::exception& error)
+{
+  std::cerr << error.what() << std::endl;
+  return EXIT_FAILURE;
 }

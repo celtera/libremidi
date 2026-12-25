@@ -83,6 +83,12 @@ target_link_libraries(midi_timing_test PRIVATE libremidi Catch2::Catch2WithMain)
 add_executable(rawio_test tests/unit/rawio.cpp)
 target_link_libraries(rawio_test PRIVATE libremidi Catch2::Catch2WithMain)
 
+# client.cpp is not part of the library
+if(LIBREMIDI_HEADER_ONLY)
+  add_executable(client_test tests/unit/client.cpp)
+  target_link_libraries(client_test PRIVATE libremidi Catch2::Catch2WithMain)
+endif()
+
 add_executable(observer_filters_test tests/unit/observer_filters.cpp)
 target_link_libraries(observer_filters_test PRIVATE libremidi Catch2::Catch2WithMain)
 
@@ -106,6 +112,9 @@ add_test(NAME midi_stream_decoder_test COMMAND midi_stream_decoder_test)
 add_test(NAME midi_stream_decoder_stream_test COMMAND midi_stream_decoder_stream_test "~[bench]")
 add_test(NAME midi_timing_test COMMAND midi_timing_test)
 add_test(NAME rawio_test COMMAND rawio_test)
+if(TARGET client_test)
+  add_test(NAME client_test COMMAND client_test)
+endif()
 add_test(NAME observer_filters_test COMMAND observer_filters_test)
 
 if(LIBREMIDI_HAS_COREMIDI)

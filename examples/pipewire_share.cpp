@@ -45,7 +45,11 @@ struct my_app
 
     if (pw.thread_loop_start(tl) < 0)
       throw std::runtime_error("thread_loop_start failed");
+  }
 
+  // Not in the constructor: if a port does not open, the destructor has to run
+  void open_ports()
+  {
     auto callback = [&](int port, const libremidi::message& message) {
       std::cerr << port << ": " << message << '\n';
       midiout[port].send_message(message);
@@ -105,15 +109,19 @@ struct my_app
 
 int main(int argc, char** argv)
 {
+  int ret = EXIT_SUCCESS;
   pw.init(&argc, &argv);
   try
   {
     my_app app{};
+    app.open_ports();
     app.run();
   }
   catch (const std::exception& e)
   {
     std::cerr << "error: " << e.what() << "\n";
+    ret = EXIT_FAILURE;
   }
   pw.deinit();
+  return ret;
 }

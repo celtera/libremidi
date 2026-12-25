@@ -71,12 +71,17 @@ TEST_CASE("creation", "[midi_out]")
 
 TEST_CASE("sending messages with span", "[midi_out]")
 {
-  libremidi::midi_out midi{{}, libremidi::dummy_configuration{}};
-  // Without a dummy back-end, this can be one that does not open
-  (void)midi.open_virtual_port();
+  std::vector<unsigned char> written;
+  libremidi::midi_out midi{
+      {}, libremidi::rawio_output_configuration{.write_bytes = [&](std::span<const uint8_t> bytes) {
+    written.insert(written.end(), bytes.begin(), bytes.end());
+    return stdx::error{};
+  }}};
+  REQUIRE(midi.open_virtual_port() == stdx::error{});
 
-  unsigned char data[3]{};
-  midi.send_message(std::span<unsigned char>(data, 3));
+  unsigned char data[3]{0x90, 60, 100};
+  REQUIRE(midi.send_message(std::span<unsigned char>(data, 3)) == stdx::error{});
+  CHECK(written == std::vector<unsigned char>{0x90, 60, 100});
 }
 
 #if defined(LIBREMIDI_ALSA)
@@ -109,8 +114,10 @@ TEST_CASE("sending chunked messages", "[midi_out]")
   });
   if (port != ports.end())
   {
-    if (midi.open_port(*port) != stdx::error{})
-      SKIP("The port cannot be opened");
+    const auto err = midi.open_port(*port);
+    if (err == std::errc::device_or_resource_busy)
+      SKIP("The virtual MIDI card is in use");
+    REQUIRE(err == stdx::error{});
 
     unsigned char data[16384]{};
     midi.send_message(std::span<unsigned char>(data, 16384));

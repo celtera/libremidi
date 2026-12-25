@@ -37,7 +37,13 @@ cobalt::main co_main(int argc, char** argv)
   cobalt::channel<libremidi::message> channel_impl{64};
   libremidi::channel channel{channel_impl};
   libremidi::midi_in midiin{{.on_message = channel}};
-  if (auto err = midiin.open_port(*libremidi::midi1::in_default_port()); err != stdx::error{})
+  auto port = libremidi::midi1::in_default_port();
+  if (!port)
+  {
+    std::cerr << "No MIDI input is available\n";
+    co_return 1;
+  }
+  if (auto err = midiin.open_port(*port); err != stdx::error{})
     err.throw_exception();
 
   for (;;)

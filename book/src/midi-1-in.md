@@ -22,7 +22,8 @@ libremidi::midi_in midi{
 
 // Open a given midi port. 
 // The argument is a libremidi::input_port gotten from a libremidi::observer. 
-midi.open_port(/* a port */);
+if (auto err = midi.open_port(/* a port */); err != stdx::error{})
+  err.throw_exception();
 // Alternatively, to get the default port for the system: 
 if(auto port = libremidi::midi1::in_default_port())
   if (auto err = midi.open_port(*port); err != stdx::error{})
