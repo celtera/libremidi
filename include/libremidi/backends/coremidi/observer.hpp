@@ -45,6 +45,7 @@ public:
 
     if (result != noErr)
     {
+      client_open_ = std::errc::not_connected;
       libremidi_handle_error(
           this->configuration, "error creating MIDI client object: " + std::to_string(result));
       return;
@@ -64,6 +65,8 @@ public:
   }
 
   libremidi::API get_current_api() const noexcept override { return libremidi::API::COREMIDI; }
+
+  stdx::error is_client_open() const noexcept override { return client_open_; }
 
   template <typename Port>
   auto to_port_info(MIDIEndpointRef obj) const noexcept -> std::optional<Port>
@@ -257,6 +260,7 @@ private:
   }
 
   MIDIClientRef client{};
+  stdx::error client_open_{};
 };
 }
 

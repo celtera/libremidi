@@ -89,5 +89,6 @@ that carry the MIDI 2 flag, and Universal MIDI Packets go through them unchanged
 ### Automatic selection
 When no API is asked for, `midi_in`, `midi_out` and `observer` use the first available back-end whose client
 opens: for instance PipeWire when the JACK library is installed but no JACK server runs.
-`on_error` is called for each one that was tried and did not open, even if a later one works.
+`on_error` can be called for one that was tried and did not open, even if a later one works. Some do not
+open without calling it.
 When none does, the object stays on the first that failed, and its methods return errors.

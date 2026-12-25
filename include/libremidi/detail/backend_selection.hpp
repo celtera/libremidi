@@ -44,7 +44,8 @@ NAMESPACE_LIBREMIDI
 
   // Automatic selection: gives the first object whose client opens, or null.
   // The first one that did not open is kept in failed, for when nothing else works.
-  // The errors of the objects that are skipped have been reported through on_error.
+  // The back-ends report their errors through on_error themselves, most of them when they are
+  // created; an exception is not reported.
   template <typename T>
   std::unique_ptr<T> select_backend(
       const std::vector<libremidi::API>& apis, std::unique_ptr<T>& failed, auto&& create)

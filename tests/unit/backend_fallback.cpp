@@ -118,6 +118,20 @@ TEST_CASE("JACK UMP is only automatic when the server converts", "[selection][ja
   CHECK(has(libremidi::automatic_ump_apis()) == jack.converts_ump());
 }
 
+TEST_CASE("asking for JACK UMP without the JACK library gives no JACK object", "[selection][jack]")
+{
+  if (libremidi::libjack::instance().available)
+    SKIP("The JACK library is available");
+
+  const libremidi::midi_in in{
+      libremidi::ump_input_configuration{.on_message = [](auto&&) {}}, API::JACK_UMP};
+  CHECK(in.get_current_api() == API::DUMMY);
+  const libremidi::midi_out out{{}, API::JACK_UMP};
+  CHECK(out.get_current_api() == API::DUMMY);
+  const libremidi::observer obs{{}, API::JACK_UMP};
+  CHECK(obs.get_current_api() == API::DUMMY);
+}
+
 TEST_CASE("an observer tells whether its client opened", "[selection][jack]")
 {
   const auto& jack = libremidi::libjack::instance();

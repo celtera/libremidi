@@ -32,6 +32,21 @@ struct recorder
     }
   }
 
+  // Waits for the ports that have to be announced, then a little for any that must not be
+  void wait(const std::vector<std::string>& in, std::size_t expected)
+  {
+    for (int i = 0; i < 500; i++)
+    {
+      {
+        std::lock_guard _{mutex};
+        if (in.size() >= expected)
+          break;
+      }
+      std::this_thread::sleep_for(10ms);
+    }
+    std::this_thread::sleep_for(100ms);
+  }
+
   int count(const std::vector<std::string>& in, std::string_view name)
   {
     std::lock_guard _{mutex};
@@ -82,7 +97,6 @@ struct test_client
     open("midi1-in", JackPortIsInput);
     open("ump-out", JackPortIsOutput | midi2);
     open("ump-in", JackPortIsInput | midi2);
-    std::this_thread::sleep_for(500ms);
   }
 
   void close()
@@ -90,7 +104,6 @@ struct test_client
     for (auto port : ports)
       jack.port.unregister(client, port);
     ports.clear();
-    std::this_thread::sleep_for(500ms);
   }
 };
 }
@@ -113,6 +126,8 @@ TEST_CASE("JACK observers announce the ports of their own protocol", "[jack][obs
 
   if (!existing)
     app.open();
+  midi1.wait(midi1.added, 2);
+  ump.wait(ump.added, 2);
 
   for (const char* name : {"midi1-out", "midi1-in"})
   {
@@ -128,7 +143,18 @@ TEST_CASE("JACK observers announce the ports of their own protocol", "[jack][obs
   }
 
   app.close();
-  CHECK(midi1.count(midi1.removed, "ump-out") == 0);
-  CHECK(midi1.count(midi1.removed, "ump-in") == 0);
-  CHECK(midi1.count(midi1.removed, "midi1-out") == 1);
+  midi1.wait(midi1.removed, 2);
+  ump.wait(ump.removed, 2);
+  for (const char* name : {"midi1-out", "midi1-in"})
+  {
+    CAPTURE(name);
+    CHECK(midi1.count(midi1.removed, name) == 1);
+    CHECK(ump.count(ump.removed, name) == 0);
+  }
+  for (const char* name : {"ump-out", "ump-in"})
+  {
+    CAPTURE(name);
+    CHECK(midi1.count(midi1.removed, name) == 0);
+    CHECK(ump.count(ump.removed, name) == 1);
+  }
 }
