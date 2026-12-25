@@ -2,6 +2,7 @@
 
 #include <libremidi/backends.hpp>
 #include <libremidi/detail/backend_selection.hpp>
+#include <libremidi/libremidi.hpp>
 
 #include <algorithm>
 #include <memory>
