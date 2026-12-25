@@ -22,7 +22,8 @@
 static void run_receiver(libremidi::API api)
 {
   libremidi::observer observer{{.track_any = true}, api};
-  if (observer.get_input_ports().empty())
+  const auto ports = observer.get_input_ports();
+  if (ports.empty())
   {
     std::cerr << "No input ports available.\n";
     return;
@@ -101,7 +102,7 @@ static void run_receiver(libremidi::API api)
   }};
 
   // Open the first available input port
-  auto port = observer.get_input_ports().front();
+  const auto& port = ports.front();
   std::cerr << "Listening on: " << port.port_name << "\n";
 
   libremidi::midi_in midi_in{
@@ -121,13 +122,14 @@ static void run_receiver(libremidi::API api)
 static void run_sender(libremidi::API api)
 {
   libremidi::observer observer{{.track_any = true}, api};
-  if (observer.get_output_ports().empty())
+  const auto ports = observer.get_output_ports();
+  if (ports.empty())
   {
     std::cerr << "No output ports available.\n";
     return;
   }
 
-  auto port = observer.get_output_ports().front();
+  const auto& port = ports.front();
   std::cerr << "Sending to: " << port.port_name << "\n";
 
   libremidi::midi_out midi_out{{}, api};

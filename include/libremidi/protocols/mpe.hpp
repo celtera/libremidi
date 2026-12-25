@@ -12,7 +12,6 @@
 #include <functional>
 #include <tuple>
 #include <utility>
-#include <vector>
 
 // MIDI Polyphonic Expression (MPE)
 // MMA Recommended Practice RP-035 (March 2018)
@@ -55,6 +54,7 @@ struct mpe_protocol
     uint8_t timbre{};          // CC74 value
     uint8_t pressure{};        // Channel aftertouch value
     bool active{};
+    uint32_t strikes{1};       // How many Note Offs it waits for
   };
 
   // Parsed event types for variant-based dispatch
@@ -149,42 +149,40 @@ struct mpe_protocol
   // --- Message builders ---
 
   // MCM: RPN 0x00/0x06 + Data Entry on manager channel
-  // Returns 4 CC messages.
-  static std::vector<libremidi::message> make_mcm(zone_type zone, uint8_t num_member_channels)
+  static std::array<libremidi::message, 4> make_mcm(zone_type zone, uint8_t num_member_channels)
   {
     using ce = libremidi::channel_events;
     const uint8_t ch = (zone == zone_type::lower) ? 1 : 16;
     num_member_channels = std::min(num_member_channels, max_member_channels);
-    return {
+    return {{
         ce::control_change(ch, 101, 0x00), // RPN MSB
         ce::control_change(ch, 100, 0x06), // RPN LSB (0x0006 = MPE Configuration)
         ce::control_change(ch, 6, num_member_channels), // Data Entry MSB
         ce::control_change(ch, 38, 0x00),               // Data Entry LSB
-    };
+    }};
   }
 
   // Pitch Bend Sensitivity: RPN 0x00/0x00 + Data Entry
-  static std::vector<libremidi::message>
+  static std::array<libremidi::message, 4>
   make_pitch_bend_sensitivity(uint8_t channel, uint8_t semitones, uint8_t cents = 0)
   {
     using ce = libremidi::channel_events;
-    return {
+    return {{
         ce::control_change(channel, 101, 0x00), // RPN MSB
         ce::control_change(channel, 100, 0x00), // RPN LSB (0x0000 = PB Sensitivity)
         ce::control_change(channel, 6, semitones), // Data Entry MSB
         ce::control_change(channel, 38, cents),    // Data Entry LSB
-    };
+    }};
   }
 
   // RPN Null: closes the current RPN parameter selection
-  // Returns 2 CC messages.
-  static std::vector<libremidi::message> make_rpn_null(uint8_t channel)
+  static std::array<libremidi::message, 2> make_rpn_null(uint8_t channel)
   {
     using ce = libremidi::channel_events;
-    return {
+    return {{
         ce::control_change(channel, 101, 0x7F), // RPN MSB
         ce::control_change(channel, 100, 0x7F), // RPN LSB
-    };
+    }};
   }
 
   // Convenience wrappers for per-note expression messages
@@ -250,6 +248,7 @@ struct mpe_configuration
   std::function<void(const mpe_protocol::event_variant&)> on_event;
 
   //! Initial zone setup. Inactive by default.
+  //! If both zones need the same channels, the lower one has them.
   mpe_protocol::zone_config lower_zone{mpe_protocol::zone_type::lower, 1, 0, 2, 48};
   mpe_protocol::zone_config upper_zone{mpe_protocol::zone_type::upper, 16, 0, 2, 48};
 
@@ -287,11 +286,12 @@ struct mpe_processor : libremidi::error_handler
   std::array<mpe_protocol::note_expression, 16> channel_expression{};
 
   // Channel allocation state (sender)
+  static constexpr uint8_t no_note = 0xFF;
   struct channel_alloc_state
   {
     int active_note_count{};
     std::array<uint8_t, 128> active_notes{}; // How many times each note is on
-    uint8_t last_note{};
+    uint8_t last_note{no_note};
     uint32_t last_note_on_seq{};
     uint32_t last_note_off_seq{};
   };
@@ -313,10 +313,15 @@ struct mpe_processor : libremidi::error_handler
 
     lower_zone = configuration.lower_zone;
     upper_zone = configuration.upper_zone;
+    lower_zone.type = mpe_protocol::zone_type::lower;
+    lower_zone.manager_channel = 1;
+    upper_zone.type = mpe_protocol::zone_type::upper;
+    upper_zone.manager_channel = 16;
+
     lower_zone.num_member_channels
         = std::min(lower_zone.num_member_channels, mpe_protocol::max_member_channels);
     upper_zone.num_member_channels
-        = std::min(upper_zone.num_member_channels, mpe_protocol::max_member_channels);
+        = std::min(upper_zone.num_member_channels, channels_left(lower_zone.num_member_channels));
   }
 
   // ---- Output API (sender) ----
@@ -328,16 +333,19 @@ struct mpe_processor : libremidi::error_handler
     auto& z = get_zone(zone);
     auto& other = get_other_zone(zone);
 
-    if (take_channels(zone, num_member_channels) && other.num_member_channels == 0)
+    if (take_channels(zone, num_member_channels, true) && other.num_member_channels == 0)
+    {
       for (auto& msg : mpe_protocol::make_mcm(other.type, 0))
         configuration.midi_out(std::move(msg));
+      send_rpn_null(other.manager_channel);
+    }
 
     // Send MCM
     for (auto& msg : mpe_protocol::make_mcm(zone, num_member_channels))
       configuration.midi_out(std::move(msg));
 
     // Reset with the previous channel range, before it changes
-    reset_zone(zone);
+    reset_zone(zone, true);
     z.num_member_channels = num_member_channels;
 
     if (num_member_channels > 0)
@@ -357,6 +365,10 @@ struct mpe_processor : libremidi::error_handler
       send_rpn_null(z.manager_channel);
       for (uint8_t ch = first; ch <= last; ++ch)
         send_rpn_null(ch);
+    }
+    else
+    {
+      send_rpn_null(z.manager_channel);
     }
   }
 
@@ -419,31 +431,41 @@ struct mpe_processor : libremidi::error_handler
     configuration.midi_out(mpe_protocol::make_pressure(channel, value));
   }
 
+  // These send nothing when the zone is inactive: its manager channel can be a
+  // member channel of the other one.
   void send_zone_pitch_bend(mpe_protocol::zone_type zone, uint16_t value)
   {
     auto& z = get_zone(zone);
+    if (z.num_member_channels == 0)
+      return;
     configuration.midi_out(mpe_protocol::make_pitch_bend(z.manager_channel, value));
   }
 
   void send_zone_timbre(mpe_protocol::zone_type zone, uint8_t value)
   {
     auto& z = get_zone(zone);
+    if (z.num_member_channels == 0)
+      return;
     configuration.midi_out(mpe_protocol::make_timbre(z.manager_channel, value));
   }
 
   void send_zone_pressure(mpe_protocol::zone_type zone, uint8_t value)
   {
     auto& z = get_zone(zone);
+    if (z.num_member_channels == 0)
+      return;
     configuration.midi_out(mpe_protocol::make_pressure(z.manager_channel, value));
   }
 
   void send_zone_control(mpe_protocol::zone_type zone, uint8_t cc, uint8_t value)
   {
     auto& z = get_zone(zone);
+    if (z.num_member_channels == 0)
+      return;
     configuration.midi_out(
         libremidi::channel_events::control_change(z.manager_channel, cc, value));
 
-    if (z.num_member_channels > 0 && (cc == 120 || cc == 123)) // All Sound Off, All Notes Off
+    if (cc == 120 || cc == 123) // All Sound Off, All Notes Off
     {
       const auto [first, last] = mpe_protocol::member_channel_range(z);
       for (int ch = first; ch <= last; ++ch)
@@ -453,6 +475,9 @@ struct mpe_processor : libremidi::error_handler
           cs.last_note_off_seq = ++alloc_sequence;
         cs.active_notes = {};
         cs.active_note_count = 0;
+        // The same note played again goes to another channel if possible: the
+        // key which is still held would stop it when it is released
+        cs.last_note = no_note;
       }
     }
   }
@@ -460,6 +485,8 @@ struct mpe_processor : libremidi::error_handler
   void send_zone_program(mpe_protocol::zone_type zone, uint8_t program)
   {
     auto& z = get_zone(zone);
+    if (z.num_member_channels == 0)
+      return;
     configuration.midi_out(
         libremidi::channel_events::program_change(z.manager_channel, program));
   }
@@ -774,9 +801,10 @@ private:
       return;
 
     auto& z = get_zone(zone_type);
-    take_channels(zone_type, num_member_channels);
+    // The notes that were sent go on: they still are on their channels
+    take_channels(zone_type, num_member_channels, false);
 
-    reset_zone(zone_type);
+    reset_zone(zone_type, false);
     z.num_member_channels = num_member_channels;
 
     // Reset PB sensitivity to defaults
@@ -789,47 +817,57 @@ private:
     configuration.on_event(mpe_protocol::zone_configured{zone_type, num_member_channels});
   }
 
+  // How many member channels a zone leaves to the other one
+  static uint8_t channels_left(uint8_t num_member_channels)
+  {
+    if (num_member_channels == 0)
+      return mpe_protocol::max_member_channels;
+    // 14 when both managers have their own channel
+    return static_cast<uint8_t>(std::max(0, 14 - num_member_channels));
+  }
+
   // The most recent zone takes the channels it needs from the other one, which
   // keeps the rest and is deactivated when nothing is left (M1-100-UM, 2.2.1).
+  // sent: this is our configuration, not a received one.
   // Returns true if the other zone changed.
-  bool take_channels(mpe_protocol::zone_type zone, uint8_t num_member_channels)
+  bool take_channels(mpe_protocol::zone_type zone, uint8_t num_member_channels, bool sent)
   {
     auto& other = get_other_zone(zone);
     if (num_member_channels == 0)
       return false;
 
-    // 14 are left when both managers have their own channel
-    const auto left = static_cast<uint8_t>(std::max(0, 14 - num_member_channels));
+    const auto left = channels_left(num_member_channels);
     if (other.num_member_channels <= left)
       return false;
 
     const auto [first, last] = mpe_protocol::member_channel_range(other);
     if (other.type == mpe_protocol::zone_type::lower)
-      reset_channels(other.type, first + left, last);
+      reset_channels(other.type, first + left, last, sent);
     else
-      reset_channels(other.type, first, last - left);
+      reset_channels(other.type, first, last - left, sent);
     other.num_member_channels = left;
     configuration.on_event(mpe_protocol::zone_configured{other.type, left});
     return true;
   }
 
-  void reset_zone(mpe_protocol::zone_type zone_type)
+  void reset_zone(mpe_protocol::zone_type zone_type, bool sent)
   {
     const auto& z = get_zone(zone_type);
     if (z.num_member_channels == 0)
       return;
 
     const auto [first, last] = mpe_protocol::member_channel_range(z);
-    reset_channels(zone_type, first, last);
+    reset_channels(zone_type, first, last, sent);
   }
 
   // Stop the notes and forget the state of channels which enter or leave a zone
-  void reset_channels(mpe_protocol::zone_type zone, int first, int last)
+  void reset_channels(mpe_protocol::zone_type zone, int first, int last, bool sent)
   {
     release_active_notes(zone, static_cast<uint8_t>(first), static_cast<uint8_t>(last));
     for (int ch = first; ch <= last; ++ch)
     {
-      channels[ch - 1] = {};
+      if (sent)
+        channels[ch - 1] = {};
       channel_expression[ch - 1] = {};
     }
   }
@@ -939,6 +977,7 @@ private:
     // Check if note already exists on this channel (replace)
     if (auto* existing = find_active_note(channel, note))
     {
+      existing->strikes++;
       existing->strike_velocity = velocity;
       existing->pitch_bend = expr.pitch_bend;
       existing->timbre = expr.timbre;
@@ -949,7 +988,7 @@ private:
     if (note_count < max_active_notes)
     {
       notes[note_count++] = {channel,     note,          velocity, expr.pitch_bend,
-                             expr.timbre, expr.pressure, true};
+                             expr.timbre, expr.pressure, true,     1};
     }
   }
 
@@ -959,6 +998,8 @@ private:
     {
       if (notes[i].channel == channel && notes[i].note == note && notes[i].active)
       {
+        if (--notes[i].strikes > 0)
+          return;
         notes[i] = notes[note_count - 1];
         note_count--;
         return;
@@ -966,7 +1007,7 @@ private:
     }
   }
 
-  // Stop tracking the notes of these channels, with a note_off event for each
+  // Stop tracking the notes of these channels, with a note_off event for each note_on
   void release_active_notes(mpe_protocol::zone_type zone, uint8_t first, uint8_t last)
   {
     for (int i = 0; i < note_count;)
@@ -979,7 +1020,8 @@ private:
       }
       notes[i] = notes[note_count - 1];
       note_count--;
-      configuration.on_event(mpe_protocol::note_off{zone, n.channel, n.note, 64});
+      for (uint32_t k = 0; k < n.strikes; ++k)
+        configuration.on_event(mpe_protocol::note_off{zone, n.channel, n.note, 64});
     }
   }
 
