@@ -414,7 +414,7 @@ private:
         .has_samples = false,
     };
 
-    const auto to_ns = [timestamp] { return timestamp * 1'000'000; };
+    const auto to_ns = [timestamp] { return static_cast<int64_t>(timestamp) * 1'000'000; };
 
     if (inputStatus == MIM_DATA)
     {
