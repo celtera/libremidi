@@ -232,6 +232,9 @@ int main()
     check(stuck.send_message(sysex, sizeof(sysex)) == from_mmerr(MMSYSERR_NODRIVER),
           "sysex that cannot be released is reported");
     check(intact(), "sysex that cannot be released stays valid");
+    check(stuck.send_message(sysex, sizeof(sysex)) == from_mmerr(MMSYSERR_NODRIVER),
+          "the next sysex gives the error of the driver too, not busy");
+    check(prepared == 1, "no other sysex while one cannot be released");
     reset_returns_buffers = true;
   }
   check(closes == 2 && resets == 1 && prepared == 0, "the reset of a busy close releases it");

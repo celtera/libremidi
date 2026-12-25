@@ -157,11 +157,18 @@ private:
   stdx::error send_sysex(const unsigned char* message, size_t size)
   {
     // Do not pile up messages for a driver that is stuck.
-    if (release_sysex() != MMSYSERR_NOERROR)
+    auto result = release_sysex();
+    if (result == MIDIERR_STILLPLAYING)
     {
       libremidi_handle_error(
           configuration, "the driver is still sending a previous sysex message.");
       return std::errc::device_or_resource_busy;
+    }
+    if (result != MMSYSERR_NOERROR)
+    {
+      // For instance because the device was removed.
+      libremidi_handle_error(configuration, "error releasing a previous sysex message.");
+      return from_mmerr(result);
     }
 
     auto sysex = std::make_unique<sysex_buffer>();
@@ -170,7 +177,7 @@ private:
     header.lpData = sysex->data.data();
     header.dwBufferLength = static_cast<DWORD>(size);
 
-    auto result = midiOutPrepareHeader(outHandle, &header, sizeof(MIDIHDR));
+    result = midiOutPrepareHeader(outHandle, &header, sizeof(MIDIHDR));
     if (result != MMSYSERR_NOERROR)
     {
       libremidi_handle_error(configuration, "error preparing sysex header.");
