@@ -36,7 +36,7 @@
             const path_to_root = "";
             const default_light_theme = "ayu";
             const default_dark_theme = "ayu";
-            window.path_to_searchindex_js = "searchindex-5e1386b2.js";
+            window.path_to_searchindex_js = "searchindex-71492a5c.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-33e60232.js"></script>
@@ -648,6 +648,17 @@ the observer starts, even if <code>notify_in_constructor</code> is false.</p>
   // etc.
 }
 </code></pre>
+<p>On WinMM, if the driver still has queued output when <code>midi_out::close_port()</code>
+is called, the pending buffers are cancelled with <code>midiOutReset</code> and the close
+is attempted once more. If the driver still refuses, the error (e.g.
+<code>MIDIERR_STILLPLAYING</code> in the WinMM error domain) is returned and a warning is
+emitted. The <code>midi_out</code> object gives the port up in any case, and can open
+another one. The driver may however keep the device open: opening the same port
+again can then fail with <code>MMSYSERR_ALLOCATED</code> until the process exits.</p>
+<p><code>midi_in::close_port()</code> does the same when the driver still refuses to close
+after 50 ms: the error is returned with a warning, the <code>midi_in</code> can open
+another port, and nothing more is received from the device. The few buffers that
+the driver may still be using are leaked on purpose.</p>
 <p>## Error callbacks</p>
 <p>It is also possible to set a callback function which will be invoked upon error, for the <code>midi_in</code>, <code>observer</code> <code>midi_out</code> classes.</p>
 <p>(Some classes may still throw, such as when creating invalid MIDI messages with the <code>libremidi::message</code> helpers, or the <code>observer</code> classes).</p>
