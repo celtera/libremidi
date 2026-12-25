@@ -9,6 +9,18 @@ from pathlib import Path
 import pefile
 
 
+# What an executable is there to check: without these, it no longer covers the code.
+REQUIRED = {
+    'midiprobe': {'winmm.dll!midiInGetNumDevs', 'winmm.dll!midiOutGetNumDevs'},
+    'echo': {
+        'winmm.dll!midiInOpen',
+        'winmm.dll!midiInStart',
+        'winmm.dll!midiOutOpen',
+        'winmm.dll!midiOutShortMsg',
+    },
+}
+
+
 def allowed_imports():
     lines = Path(__file__).with_name('xp-sp3-x86-imports.txt').read_text().splitlines()
     # A comment starts its line with "# "; an ordinal import would be "dll!#n".
@@ -40,8 +52,8 @@ def check(path, allowed):
 
         if unknown := imported - allowed:
             sys.exit(f'{path}: unreviewed XP imports:\n' + '\n'.join(sorted(unknown)))
-        if not any(pair.startswith('winmm.dll!') for pair in imported):
-            sys.exit(f'{path}: expected a WinMM import')
+        if missing := REQUIRED[Path(path).stem] - imported:
+            sys.exit(f'{path}: expected these imports:\n' + '\n'.join(sorted(missing)))
 
         print(f'{path}: verified {len(imported)} distinct XP imports')
 
