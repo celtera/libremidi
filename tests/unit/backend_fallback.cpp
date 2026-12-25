@@ -16,6 +16,14 @@ struct fake_object
 {
   API api{};
   bool open{};
+
+  // Older clang versions cannot initialize an aggregate through make_unique
+  fake_object(API a, bool o)
+      : api{a}
+      , open{o}
+  {
+  }
+
   stdx::error is_client_open() const noexcept
   {
     return open ? stdx::error{} : stdx::error{std::errc::not_connected};
