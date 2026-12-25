@@ -45,7 +45,7 @@ The events are:
 | | `zone_control_change`, `zone_program_change` |
 | | `pb_sensitivity_changed` |
 
-A note is identified by its channel and its number. Expression can come before the note which it is for.
+A note is identified by its channel and its number. If it is played twice on the same channel, there are two `note_on` and two `note_off`. Expression can come before the note which it is for.
 
 **Zones have to be configured.** Notes are ignored until the instrument sends its MPE Configuration Message. If it was sent before the port was open, or is never sent, configure the zone yourself; this also sends the message through `midi_out`:
 
@@ -84,7 +84,7 @@ processor.send_note_on(
     mpe::zone_type::lower, 64, 100, {.pitch_bend = 8192, .timbre = 64, .pressure = 0});
 ```
 
-When there are more notes than channels, new notes share the channel with the fewest notes. `send_note_on` returns 0, and sends nothing, when the zone is not configured or the velocity is 0.
+When there are more notes than channels, new notes share the channel with the fewest notes. `send_note_on` returns 0, and sends nothing, when the zone is not configured or the velocity is 0. The functions for a whole zone also send nothing when it is not configured.
 
 When both zones need the same channels, the one configured last takes them, and the other keeps the rest. The notes which played there are stopped.
 

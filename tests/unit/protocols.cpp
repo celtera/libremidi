@@ -1741,3 +1741,166 @@ TEST_CASE("MPE the same note played several times", "[mpe]")
   REQUIRE(proc.channels[ch1 - 1].active_note_count == 0);
   REQUIRE(proc.send_note_on(lower, 72, 100) == ch1);
 }
+
+namespace
+{
+struct mpe_event_count
+{
+  int on{}, off{};
+  void operator()(const libremidi::mpe_protocol::event_variant& v)
+  {
+    on += libremidi::get_if<libremidi::mpe_protocol::note_on>(&v) != nullptr;
+    off += libremidi::get_if<libremidi::mpe_protocol::note_off>(&v) != nullptr;
+  }
+};
+}
+
+TEST_CASE("MPE a note struck twice on a channel is released twice", "[mpe]")
+{
+  using mpe = libremidi::mpe_protocol;
+
+  mpe_event_count count;
+  libremidi::mpe_processor proc{{
+      .midi_out = [](libremidi::message&&) {},
+      .on_event = std::ref(count),
+      .lower_zone = {mpe::zone_type::lower, 1, 1, 2, 48},
+  }};
+  proc.on_midi(libremidi::message{0x91, 60, 100});
+  proc.on_midi(libremidi::message{0x91, 60, 90});
+  REQUIRE(proc.note_count == 1);
+
+  SECTION("by the instrument")
+  {
+    proc.on_midi(libremidi::message{0x81, 60, 64});
+    REQUIRE(proc.note_count == 1);
+    proc.on_midi(libremidi::message{0x81, 60, 64});
+  }
+  SECTION("once by the instrument, then by the end of the zone")
+  {
+    proc.on_midi(libremidi::message{0x81, 60, 64});
+    proc.deactivate_zone(mpe::zone_type::lower);
+  }
+  SECTION("by All Notes Off")
+  {
+    proc.on_midi(libremidi::message{0xB0, 123, 0});
+  }
+  REQUIRE(proc.note_count == 0);
+  REQUIRE(count.on == 2);
+  REQUIRE(count.off == 2);
+}
+
+TEST_CASE("MPE a received configuration does not forget the notes that are sent", "[mpe]")
+{
+  using mpe = libremidi::mpe_protocol;
+  constexpr auto lower = mpe::zone_type::lower;
+
+  libremidi::mpe_processor proc{{.midi_out = [](libremidi::message&&) {}, .on_event = {}}};
+  proc.configure_zone(lower, 5);
+  const auto ch = proc.send_note_on(lower, 60, 100);
+
+  for (const auto& m : mpe::make_mcm(lower, static_cast<uint8_t>(GENERATE(5, 7))))
+    proc.on_midi(m);
+  REQUIRE(proc.send_note_on(lower, 64, 100) != ch);
+
+  // It can still be released
+  proc.send_note_off(ch, 60, 64);
+  REQUIRE(proc.channels[ch - 1].active_note_count == 0);
+}
+
+TEST_CASE("MPE a note played again after All Notes Off survives its late release", "[mpe]")
+{
+  using mpe = libremidi::mpe_protocol;
+  constexpr auto lower = mpe::zone_type::lower;
+
+  libremidi::mpe_processor proc{{.midi_out = [](libremidi::message&&) {}, .on_event = {}}};
+  proc.configure_zone(lower, 5);
+  const auto old = proc.send_note_on(lower, 60, 100);
+  proc.send_zone_control(lower, 123, 0);
+
+  const auto ch = proc.send_note_on(lower, 60, 100);
+  REQUIRE(ch != old);
+  proc.send_note_off(old, 60, 64);
+  REQUIRE(proc.channels[ch - 1].active_note_count == 1);
+
+  // Without All Notes Off, the same note goes back to its channel
+  proc.send_note_off(ch, 60, 64);
+  REQUIRE(proc.send_note_on(lower, 60, 100) == ch);
+}
+
+TEST_CASE("MPE nothing is sent for an inactive zone", "[mpe]")
+{
+  using mpe = libremidi::mpe_protocol;
+  constexpr auto upper = mpe::zone_type::upper;
+
+  int sent = 0;
+  libremidi::mpe_processor proc{{.midi_out = [&](libremidi::message&&) { sent++; }, .on_event = {}}};
+  proc.configure_zone(mpe::zone_type::lower, 15); // Ch16 is a member
+  sent = 0;
+
+  proc.send_zone_pitch_bend(upper, 8192);
+  proc.send_zone_timbre(upper, 64);
+  proc.send_zone_pressure(upper, 64);
+  proc.send_zone_control(upper, 123, 0);
+  proc.send_zone_program(upper, 1);
+  REQUIRE(sent == 0);
+
+  proc.send_zone_program(mpe::zone_type::lower, 1);
+  REQUIRE(sent == 1);
+}
+
+TEST_CASE("MPE the initial zones are made valid", "[mpe]")
+{
+  using mpe = libremidi::mpe_protocol;
+
+  SECTION("type and manager channel")
+  {
+    libremidi::mpe_processor proc{{
+        .midi_out = [](libremidi::message&&) {},
+        .on_event = {},
+        .upper_zone = {.num_member_channels = 3},
+    }};
+    REQUIRE(proc.upper_zone.type == mpe::zone_type::upper);
+    REQUIRE(proc.upper_zone.manager_channel == 16);
+    REQUIRE(proc.send_note_on(mpe::zone_type::upper, 60, 100) >= 13);
+  }
+
+  SECTION("no overlap: the lower zone comes first")
+  {
+    const auto [lower, upper, expected] = GENERATE(
+        std::array{7, 7, 7}, std::array{7, 8, 7}, std::array{15, 3, 0}, std::array{14, 1, 0},
+        std::array{0, 15, 15});
+    libremidi::mpe_processor proc{{
+        .midi_out = [](libremidi::message&&) {},
+        .on_event = {},
+        .lower_zone = {.num_member_channels = static_cast<uint8_t>(lower)},
+        .upper_zone = {.num_member_channels = static_cast<uint8_t>(upper)},
+    }};
+    REQUIRE(proc.lower_zone.num_member_channels == lower);
+    REQUIRE(proc.upper_zone.num_member_channels == expected);
+  }
+}
+
+TEST_CASE("MPE no parameter stays selected after a configuration", "[mpe]")
+{
+  using mpe = libremidi::mpe_protocol;
+  constexpr auto lower = mpe::zone_type::lower;
+  constexpr auto upper = mpe::zone_type::upper;
+
+  libremidi::mpe_processor receiver{{.midi_out = [](libremidi::message&&) {}, .on_event = {}}};
+  libremidi::mpe_processor sender{{
+      .midi_out = [&](libremidi::message&& m) { receiver.on_midi(m); }, .on_event = {}}};
+  sender.configure_zone(upper, 7);
+
+  SECTION("which ends a zone")
+  {
+    sender.deactivate_zone(upper);
+  }
+  SECTION("which takes all the channels of the other zone")
+  {
+    sender.configure_zone(lower, 14);
+    REQUIRE(receiver.lower_zone.num_member_channels == 14);
+  }
+  REQUIRE(receiver.upper_zone.num_member_channels == 0);
+  receiver.on_midi(libremidi::message{0xBF, 6, 5}); // An ordinary Data Entry
+  REQUIRE(receiver.upper_zone.num_member_channels == 0);
+}
