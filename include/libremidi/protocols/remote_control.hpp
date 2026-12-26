@@ -224,7 +224,7 @@ struct remote_control_protocol
     return value;
   }
   static inline int relative_midi_to_value(int midi){
-    if (midi < 0b010000)
+    if (midi < 0b01000000)
       return midi;
 
     return (0b01000000 - midi);
