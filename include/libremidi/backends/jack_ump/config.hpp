@@ -20,6 +20,7 @@ struct output_configuration
   std::function<void(libremidi::jack_callback)> set_process_func{};
   std::function<void(int64_t)> clear_process_func{};
 
+  // See jack_output_configuration: a stream longer than this can block for some cycles.
   int32_t ringbuffer_size = 16384;
   bool direct = false;
 };

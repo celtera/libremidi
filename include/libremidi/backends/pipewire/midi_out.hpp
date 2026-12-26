@@ -87,7 +87,12 @@ public:
   stdx::error close_port() override
   {
     stop_thread();
-    return do_close_port();
+    auto ret = do_close_port();
+    // process() does not run anymore: do not send the rest to the next port opened.
+    while (m_queue.pop())
+      ;
+    m_buffer_size = configuration.output_buffer_size;
+    return ret;
   }
 
   stdx::error set_port_name(std::string_view port_name) override { return rename_port(port_name); }
@@ -111,6 +116,7 @@ public:
 
     if (d->data == nullptr)
       return 1;
+    m_buffer_size.store(d->maxsize, std::memory_order_relaxed);
 
     spa_pod_builder build;
     spa_zero(build);
@@ -120,6 +126,7 @@ public:
     spa_pod_builder_push_sequence(&build, &f, 0);
 
     // for all events
+    bool written = false;
     while (auto m_ptr = m_queue.peek())
     {
       auto& m = *m_ptr;
@@ -136,13 +143,21 @@ public:
         continue;
       }
 
-      spa_pod_builder_control(&build, static_cast<int32_t>(m.timestamp), SPA_CONTROL_Midi);
-      int res
-          = spa_pod_builder_bytes(&build, m.bytes.data(), static_cast<uint32_t>(m.bytes.size()));
+      if (!pod_control_fits(build, m.bytes.size()))
+      {
+        // This buffer is full: keep the rest, in order, for the next one.
+        if (written)
+          break;
 
-      // Try again next buffer
-      if (res == -ENOSPC)
-        break;
+        // Larger than an empty buffer can ever hold: it would block the queue forever.
+        m_gcqueue.enqueue(std::move(m));
+        m_queue.pop();
+        continue;
+      }
+
+      spa_pod_builder_control(&build, static_cast<int32_t>(m.timestamp), SPA_CONTROL_Midi);
+      spa_pod_builder_bytes(&build, m.bytes.data(), static_cast<uint32_t>(m.bytes.size()));
+      written = true;
 
       // Recycle the memory
       m_gcqueue.enqueue(std::move(m));
@@ -169,6 +184,9 @@ public:
 
   stdx::error send_message(const unsigned char* message, size_t size) override
   {
+    if (!pod_sequence_fits(m_buffer_size.load(std::memory_order_relaxed), size))
+      return std::errc::message_size;
+
     libremidi::message m;
     m_gcqueue.try_dequeue(m);
     m.bytes.assign(message, message + size);
@@ -192,6 +210,9 @@ public:
 
   stdx::error schedule_message(int64_t ts, const unsigned char* message, size_t size) override
   {
+    if (!pod_sequence_fits(m_buffer_size.load(std::memory_order_relaxed), size))
+      return std::errc::message_size;
+
     m_queue.enqueue(
         libremidi::message(midi_bytes{message, message + size}, convert_timestamp(ts)));
     return stdx::error{};
@@ -200,5 +221,7 @@ public:
   moodycamel::ReaderWriterQueue<libremidi::message> m_queue;
   moodycamel::ReaderWriterQueue<libremidi::message> m_gcqueue;
   std::atomic_int64_t m_process_clock = 0;
+  // What a cycle can carry: as asked for, then as PipeWire allocated it.
+  std::atomic_int64_t m_buffer_size = configuration.output_buffer_size;
 };
 }

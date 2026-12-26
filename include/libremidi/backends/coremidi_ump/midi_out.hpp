@@ -95,24 +95,15 @@ public:
   stdx::error send_ump(const uint32_t* ump_stream, std::size_t count) override
   {
     MIDIEventList* eventList = reinterpret_cast<MIDIEventList*>(m_eventListBuffer);
-    MIDIEventPacket* packet = MIDIEventListInit(eventList, kMIDIProtocol_2_0);
+    MIDIEventPacket* packet{};
     const MIDITimeStamp ts = LIBREMIDI_AUDIO_GET_CURRENT_HOST_TIME();
 
-    auto write_fun = [ts, &packet, &eventList](const uint32_t* ump, int bytes) -> std::errc {
+    return batch_ump_stream(
+        ump_stream, count, [&] { packet = MIDIEventListInit(eventList, kMIDIProtocol_2_0); },
+        [&](const uint32_t* ump, int bytes) {
       packet = MIDIEventListAdd(eventList, event_list_max_size, packet, ts, bytes / 4, ump);
-      if (packet)
-        return std::errc{0};
-      else
-        return std::errc::not_enough_memory;
-    };
-
-    auto realloc_fun = [this, &packet, &eventList] {
-      push_event_list(eventList);
-      packet = MIDIEventListInit(eventList, kMIDIProtocol_2_0);
-    };
-
-    segment_ump_stream(ump_stream, count, write_fun, realloc_fun);
-    return push_event_list(eventList);
+      return packet != nullptr;
+    }, [&] { return push_event_list(eventList); });
   }
 
   stdx::error push_event_list(MIDIEventList* eventList)

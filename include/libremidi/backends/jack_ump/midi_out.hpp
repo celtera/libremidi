@@ -2,6 +2,7 @@
 #include <libremidi/backends/jack/helpers.hpp>
 #include <libremidi/backends/jack_ump/config.hpp>
 #include <libremidi/detail/midi_out.hpp>
+#include <libremidi/detail/ump_stream.hpp>
 
 NAMESPACE_LIBREMIDI::jack_ump
 {
@@ -89,12 +90,18 @@ public:
 
   stdx::error close_port() override
   {
-    return do_close_port([this] { return !m_queue.empty(); });
+    auto ret = do_close_port([this] { return !m_queue.empty(); });
+    // Do not send what could not leave in time to the next port opened.
+    m_queue.clear();
+    return ret;
   }
 
   stdx::error send_ump(const uint32_t* message, std::size_t size) override
   {
-    return m_queue.write((unsigned char*)message, size * sizeof(uint32_t));
+    // One JACK event per packet.
+    return segment_ump_stream(message, size, [this](const uint32_t* words, int bytes) {
+      return m_queue.write(reinterpret_cast<const unsigned char*>(words), bytes);
+    });
   }
 
   int process(jack_port_t* port, jack_nframes_t nframes)
@@ -147,8 +154,11 @@ public:
   stdx::error send_ump(const uint32_t* message, std::size_t size) override
   {
     void* buff = jack.port.get_buffer(this->port, buffer_size);
-    int ret = jack.midi.event_write(buff, 0, (unsigned char*)message, size * sizeof(uint32_t));
-    return from_errc(ret);
+    // One JACK event per packet.
+    return segment_ump_stream(message, size, [&](const uint32_t* words, int bytes) {
+      return from_errc(
+          jack.midi.event_write(buff, 0, reinterpret_cast<const unsigned char*>(words), bytes));
+    });
   }
 
   int convert_timestamp(int64_t user) const noexcept
@@ -167,9 +177,12 @@ public:
   stdx::error schedule_ump(int64_t ts, const uint32_t* message, size_t size) override
   {
     void* buff = jack.port.get_buffer(this->port, buffer_size);
-    int ret = jack.midi.event_write(
-        buff, convert_timestamp(ts), (unsigned char*)message, size * sizeof(uint32_t));
-    return from_errc(ret);
+    const auto time = convert_timestamp(ts);
+    // One JACK event per packet.
+    return segment_ump_stream(message, size, [&](const uint32_t* words, int bytes) {
+      return from_errc(
+          jack.midi.event_write(buff, time, reinterpret_cast<const unsigned char*>(words), bytes));
+    });
   }
 
   int buffer_size{};
