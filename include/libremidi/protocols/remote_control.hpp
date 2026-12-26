@@ -434,7 +434,7 @@ struct remote_control_protocol
   template <std::size_t N>
   using arr = std::array<uint8_t, N>;
 
-  device_type type;
+  device_type type = device_type::mackie_control;
 
   static libremidi::message make_command_impl(auto&&... data)
   {
