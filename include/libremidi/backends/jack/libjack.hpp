@@ -36,10 +36,8 @@ struct libjack
       return;
     }
 
-    // Version
-#if defined(LIBREMIDI_HAS_JACK_GET_VERSION)
-    LIBREMIDI_SYMBOL_INIT(jack, get_version)
-#endif
+    // Version: optional, as not all JACK libraries have it
+    get_version = library.symbol<get_version_t>("jack_get_version");
 
     // Client
     LIBREMIDI_SYMBOL_INIT(jack, client_open)
@@ -79,13 +77,30 @@ struct libjack
     return self;
   }
 
+  // Whether a JACK of this version converts between the ports that have the MIDI 2 flag
+  // and the MIDI 1 ones. PipeWire does since 1.4 and gives its version after a 3: 3.1.4.
+  static constexpr bool version_converts_ump(int major, int minor, int micro) noexcept
+  {
+    if (major != 3)
+      return major > 3;
+    return minor > 1 || (minor == 1 && micro >= 4);
+  }
+
+  bool converts_ump() const noexcept
+  {
+    if (!available || !get_version)
+      return false;
+    int major{}, minor{}, micro{}, proto{};
+    get_version(&major, &minor, &micro, &proto);
+    return version_converts_ump(major, minor, micro);
+  }
+
   dylib_loader library;
   bool available{true};
 
   // Version
-#if defined(LIBREMIDI_HAS_JACK_GET_VERSION)
-  LIBREMIDI_SYMBOL_DEF(jack, get_version)
-#endif
+  using get_version_t = void (*)(int*, int*, int*, int*);
+  get_version_t get_version{};
 
   // Client
   LIBREMIDI_SYMBOL_DEF(jack, client_open)

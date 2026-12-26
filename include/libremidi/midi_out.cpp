@@ -3,6 +3,7 @@
 #endif
 
 #include <libremidi/backends.hpp>
+#include <libremidi/detail/backend_selection.hpp>
 #include <libremidi/detail/midi_api.hpp>
 
 #include <array>
@@ -15,7 +16,7 @@ make_midi_out_impl(auto base_conf, output_api_configuration api_conf)
 {
   std::unique_ptr<midi_out_api> ptr;
   auto from_api = [&]<typename T>(T& /*backend*/) mutable {
-    if (auto conf = get_if<typename T::midi_out_configuration>(&api_conf))
+    if (auto conf = get_if<typename T::midi_out_configuration>(&api_conf); conf && T::available())
     {
       ptr = libremidi::make<typename T::midi_out>(std::move(base_conf), std::move(*conf));
       return true;
@@ -31,29 +32,17 @@ make_midi_out_impl(auto base_conf, output_api_configuration api_conf)
 LIBREMIDI_STATIC_INLINE_IMPLEMENTATION std::unique_ptr<midi_out_api>
 make_midi_out(const output_configuration& base_conf)
 {
-  for (const auto& api : available_apis())
-  {
-    try
-    {
-      if (auto ret = make_midi_out_impl(base_conf, midi_out_configuration_for(api)))
-        return ret;
-    }
-    catch (const std::exception& e)
-    {
-    }
-  }
+  const auto create = [&](libremidi::API api) {
+    return make_midi_out_impl(base_conf, midi_out_configuration_for(api));
+  };
 
-  for (const auto& api : available_ump_apis())
-  {
-    try
-    {
-      if (auto ret = make_midi_out_impl(base_conf, midi_out_configuration_for(api)))
-        return ret;
-    }
-    catch (const std::exception& e)
-    {
-    }
-  }
+  std::unique_ptr<midi_out_api> failed;
+  if (auto impl = select_backend(available_apis(), failed, create))
+    return impl;
+  if (auto impl = select_backend(automatic_ump_apis(), failed, create))
+    return impl;
+  if (failed)
+    return failed;
 
   return std::make_unique<midi_out_dummy>(output_configuration{}, dummy_configuration{});
 }
