@@ -55,9 +55,9 @@ MMRESULT add_buffer(HMIDIIN h, MIDIHDR* hdr, UINT)
 }
 MMRESULT succeed(HMIDIIN) { return MMSYSERR_NOERROR; }
 
-void send_note(std::size_t i)
+void send_note(std::size_t i, DWORD milliseconds = 0)
 {
-  devices[i].function(handle(i), MIM_DATA, devices[i].instance, 0x00403C90, 0);
+  devices[i].function(handle(i), MIM_DATA, devices[i].instance, 0x00403C90, milliseconds);
 }
 void send_sysex(std::size_t i)
 {
@@ -178,6 +178,25 @@ int main()
   send_sysex(0);
   check(messages == 0, "no message once destroyed");
   check(warnings == 1, "a refused close in the destructor is not silent");
+
+  // The driver gives milliseconds in a DWORD_PTR: in nanoseconds, they leave its 32 bits
+  // after 4294 ms.
+  devices.clear();
+  close_result = MMSYSERR_NOERROR;
+  {
+    std::vector<libremidi::timestamp> times;
+    midi_in_winmm in{
+        libremidi::input_configuration{
+            .on_message = [&](const libremidi::message& m) { times.push_back(m.timestamp); },
+            .timestamps = libremidi::timestamp_mode::Absolute},
+        {}};
+    check(in.do_open(0) == ok, "open");
+    for (DWORD ms : {4294u, 4295u, 4294967295u})
+      send_note(0, ms);
+    check(
+        times == std::vector<libremidi::timestamp>{4294000000, 4295000000, 4294967295000000},
+        "timestamps in nanoseconds do not wrap");
+  }
 
   if (failures == 0)
     std::puts("WinMM input: a device that refuses to close is given up safely");
