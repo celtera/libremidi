@@ -86,3 +86,23 @@ TEST_CASE("the defaults lose nothing a backend used to report", "[observer]")
   CHECK(def.accepts(transport_type::hardware));
   CHECK(def.accepts(transport_type::network));
 }
+
+#if defined(LIBREMIDI_ALSA)
+#include <libremidi/backends/alsa_seq/observer.hpp>
+
+TEST_CASE("ALSA snapshots do not start a hotplug thread", "[observer][alsa]")
+{
+  namespace seq = libremidi::alsa_seq;
+  using Observer = seq::observer_threaded<seq::observer_configuration>;
+  Observer snapshot{{}, {}};
+  if (!snapshot.seq)
+    return;
+  CHECK_FALSE(snapshot.thread.joinable());
+  (void)snapshot.get_input_ports();
+  (void)snapshot.get_output_ports();
+  libremidi::observer_configuration conf;
+  conf.input_added = [](const auto&) { };
+  Observer hotplug{std::move(conf), {}};
+  CHECK(hotplug.thread.joinable());
+}
+#endif
