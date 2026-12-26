@@ -791,3 +791,35 @@ TEST_CASE("MCU relative values survive a round trip", "[mcu]")
     CHECK(rcp::relative_midi_to_value(midi) == value);
   }
 }
+
+TEST_CASE("MCU led rings only get valid values", "[mcu]")
+{
+  using rcp = libremidi::remote_control_protocol;
+  std::vector<libremidi::message> sent;
+  libremidi::rcp_configuration config;
+  config.midi_out = [&](auto&& msg) { sent.push_back(std::move(msg)); };
+  libremidi::remote_control_client_processor client{std::move(config)};
+
+  client.vpot(7, true, rcp::led_ring_mode::mode_2, 5);
+  REQUIRE(sent.size() == 1);
+  CHECK(sent[0][0] == 0xb0);
+  CHECK(sent[0][1] == 0x37);
+  CHECK(sent[0][2] == 0b01100101);
+  sent.clear();
+
+  // A value which is too large lights the last led, and does not change the mode
+  for (int value : {12, 16, 200, 255})
+  {
+    client.vpot(0, false, rcp::led_ring_mode::mode_0, value);
+    client.vpot(0, false, rcp::led_ring_mode::mode_3, value);
+    REQUIRE(sent.size() == 2);
+    CHECK(sent[0][2] == 11);
+    CHECK(sent[1][2] == (0b00110000 | 6));
+    sent.clear();
+  }
+
+  // There is no ninth ring and no fifth mode
+  client.vpot(8, false, rcp::led_ring_mode::mode_0, 1);
+  client.vpot(0, false, static_cast<rcp::led_ring_mode>(4), 1);
+  CHECK(sent.empty());
+}
