@@ -4,6 +4,7 @@
 #include <libremidi/backends/linux/helpers.hpp>
 #include <libremidi/detail/midi_api.hpp>
 #include <libremidi/detail/observer.hpp>
+#include <libremidi/detail/ump_endpoint_api.hpp>
 
 #include <alsa/asoundlib.h>
 
@@ -11,7 +12,9 @@
   #include <libremidi/backends/linux/udev.hpp>
 #endif
 
+#include <algorithm>
 #include <map>
+#include <optional>
 
 NAMESPACE_LIBREMIDI::alsa_seq
 {
@@ -213,6 +216,7 @@ public:
 
   void init_all_ports()
   {
+    enumerate_endpoints();
     alsa_seq::for_all_ports(
         snd, this->seq, [this](snd_seq_client_info_t& client, snd_seq_port_info_t& port) {
       int clt = snd.seq.client_info_get_client(&client);
@@ -255,6 +259,189 @@ public:
           ret.push_back(to_port_info<false>(*p));
     });
     return ret;
+  }
+
+  // In ALSA, a given client is always a single endpoint
+  void enumerate_endpoints()
+  {
+    alsa_seq::for_all_clients(snd, seq, [this](snd_seq_client_info_t& cinfo) {
+      refresh_endpoint(
+          snd.seq.client_info_get_client(&cinfo), configuration.notify_in_constructor);
+    });
+  }
+
+  // Bring the known endpoint of a client up to date with its ports and blocks
+  void refresh_endpoint(int client_id, bool notify)
+  {
+    // Skip our own client and the system client
+    if (client_id == snd.seq.client_id(seq) || client_id == 0)
+      return;
+
+    auto info = make_endpoint(client_id);
+    if (!info)
+    {
+      // Either the client is gone, or it does not have any port yet
+      unregister_client(client_id);
+      return;
+    }
+
+    auto it = find_endpoint(client_id);
+    if (it == m_known_endpoints.end())
+    {
+      m_known_endpoints.push_back(*info);
+      if (notify && configuration.endpoint_added)
+        configuration.endpoint_added(*info);
+    }
+    else if (*it != *info)
+    {
+      *it = *info;
+      if (notify && configuration.endpoint_updated)
+        configuration.endpoint_updated(*info);
+    }
+  }
+
+  void unregister_client(int client_id)
+  {
+    auto it = find_endpoint(client_id);
+    if (it == m_known_endpoints.end())
+      return;
+
+    auto info = std::move(*it);
+    m_known_endpoints.erase(it);
+    if (configuration.endpoint_removed)
+      configuration.endpoint_removed(info);
+  }
+
+  std::vector<ump_endpoint_info>::iterator find_endpoint(int client_id)
+  {
+    return std::find_if(
+        m_known_endpoints.begin(), m_known_endpoints.end(), [&](const ump_endpoint_info& ep) {
+      auto id = get_if<std::uint64_t>(&ep.endpoint_id);
+      return id && *id == std::uint64_t(client_id);
+    });
+  }
+
+  std::optional<ump_endpoint_info> make_endpoint(int client_id)
+  {
+    snd_seq_client_info_t* cinfo{};
+    snd_seq_client_info_alloca(&cinfo);
+    if (snd.seq.get_any_client_info(seq, client_id, cinfo) < 0)
+      return {};
+
+    auto client = get_client_info(client_id, *cinfo);
+    if (!client)
+      return {};
+
+    std::vector<port_info> ports;
+    alsa_seq::for_all_ports(snd, seq, client_id, [&](snd_seq_port_info_t& pinfo) {
+      if (auto port = get_info(client_id, snd.seq.port_info_get_port(&pinfo), *cinfo, pinfo))
+        ports.push_back(*port);
+    });
+    if (ports.empty())
+      return {};
+
+    ump_endpoint_info ep;
+    ep.api = get_current_api();
+    ep.endpoint_id = std::uint64_t(client_id);
+    ep.name = client->client_name;
+    ep.display_name = client->client_name; // FIXME
+
+    // ALSA Seq UMP always supports both
+    ep.supported_protocols = midi_protocol::both;
+    ep.active_protocol = midi_protocol::midi2;
+
+    // FIXME
+    if (ports.front().type & libremidi::transport_type::hardware)
+      ep.transport = endpoint_transport_type::usb;
+    else
+      ep.transport = endpoint_transport_type::virtual_port;
+
+    if (!read_ump_endpoint(client_id, ep))
+      simulate_function_blocks(ports, ep);
+    return ep;
+  }
+
+  // Function blocks as declared by an UMP client. False for the other clients.
+  bool read_ump_endpoint([[maybe_unused]] int client_id, [[maybe_unused]] ump_endpoint_info& ep)
+  {
+#if LIBREMIDI_ALSA_HAS_UMP
+    if (!snd.ump.available)
+      return false;
+
+    snd_ump_endpoint_info_t* info{};
+    snd_ump_endpoint_info_alloca(&info);
+    if (snd.seq.get_ump_endpoint_info(seq, client_id, info) < 0)
+      return false;
+
+    if (auto name = snd.ump.endpoint_info_get_name(info); name && *name)
+      ep.name = name;
+    if (auto product = snd.ump.endpoint_info_get_product_id(info))
+      ep.product_instance_id = product;
+
+    snd_ump_block_info_t* block{};
+    snd_ump_block_info_alloca(&block);
+    const int blocks = snd.ump.endpoint_info_get_num_blocks(info);
+    for (int i = 0; i < blocks; i++)
+    {
+      if (snd.seq.get_ump_block_info(seq, client_id, i, block) < 0)
+        continue;
+
+      function_block_info fb;
+      fb.block_id = static_cast<uint8_t>(snd.ump.block_info_get_block_id(block));
+      fb.active = snd.ump.block_info_get_active(block);
+      // Same values as in the UMP specification
+      fb.direction
+          = static_cast<function_block_direction>(snd.ump.block_info_get_direction(block));
+      fb.ui_hint = static_cast<function_block_ui_hint>(snd.ump.block_info_get_ui_hint(block));
+      fb.groups.first_group = static_cast<uint8_t>(snd.ump.block_info_get_first_group(block));
+      fb.groups.num_groups = static_cast<uint8_t>(snd.ump.block_info_get_num_groups(block));
+      fb.midi_ci_version = static_cast<uint8_t>(snd.ump.block_info_get_midi_ci_version(block));
+      fb.max_sysex8_streams = static_cast<uint8_t>(snd.ump.block_info_get_sysex8_streams(block));
+      if (auto name = snd.ump.block_info_get_name(block))
+        fb.name = name;
+      ep.function_blocks.push_back(std::move(fb));
+    }
+    return true;
+#else
+    return false;
+#endif
+  }
+
+  // No UMP endpoint: make one function block per port, on the group of the port
+  static void simulate_function_blocks(const std::vector<port_info>& ports, ump_endpoint_info& ep)
+  {
+    for (const auto& port : ports)
+    {
+      // Skip ports with no direction, or which do not fit in the 16 groups
+      if ((!port.is_input && !port.is_output) || port.port < 0 || port.port > 15)
+        continue;
+
+      function_block_info fb;
+      fb.block_id = static_cast<uint8_t>(ep.function_blocks.size());
+      fb.active = true;
+      fb.name = port.port_name;
+
+      // An input for us is a port which sends, thus an output of the endpoint
+      if (port.is_input && port.is_output)
+      {
+        fb.direction = function_block_direction::bidirectional;
+        fb.ui_hint = function_block_ui_hint::both;
+      }
+      else if (port.is_input)
+      {
+        fb.direction = function_block_direction::output;
+        fb.ui_hint = function_block_ui_hint::sender;
+      }
+      else
+      {
+        fb.direction = function_block_direction::input;
+        fb.ui_hint = function_block_ui_hint::receiver;
+      }
+
+      fb.groups.first_group = static_cast<uint8_t>(port.port);
+      fb.groups.num_groups = 1;
+      ep.function_blocks.push_back(std::move(fb));
+    }
   }
 
   void register_port(int client, int port, bool notify)
@@ -306,15 +493,14 @@ public:
     switch (ev.type)
     {
       case SND_SEQ_EVENT_CLIENT_START: {
-        // TODO
+        this->refresh_endpoint(ev.data.addr.client, true);
         break;
       }
       case SND_SEQ_EVENT_CLIENT_EXIT: {
-        // TODO
+        this->unregister_client(ev.data.addr.client);
         break;
       }
       case SND_SEQ_EVENT_CLIENT_CHANGE: {
-        // TODO
         break;
       }
 #if LIBREMIDI_ALSA_HAS_UMP_SEQ_EVENTS
@@ -329,10 +515,13 @@ public:
 #endif
       case SND_SEQ_EVENT_PORT_START: {
         this->register_port(ev.data.addr.client, ev.data.addr.port, true);
+        // A client only makes an endpoint once it has ports
+        this->refresh_endpoint(ev.data.addr.client, true);
         break;
       }
       case SND_SEQ_EVENT_PORT_EXIT: {
         this->unregister_port(ev.data.addr.client, ev.data.addr.port);
+        this->refresh_endpoint(ev.data.addr.client, true);
         break;
       }
       case SND_SEQ_EVENT_PORT_CHANGE:
@@ -357,6 +546,8 @@ public:
 
 private:
   std::map<std::pair<int, int>, port_info> m_knownClients;
+
+  std::vector<ump_endpoint_info> m_known_endpoints;
 
 #if LIBREMIDI_HAS_UDEV
   udev_helper m_udev{};
