@@ -703,6 +703,17 @@ TEST_CASE("A MIDI 2 note off keeps its scaled velocity in MIDI 1", "[midi_conver
   }
 }
 
+TEST_CASE("from_midi1::note_on comes back to MIDI 1 unchanged", "[midi_conversion][velocity]")
+{
+  for (int velocity = 1; velocity < 128; velocity++)
+  {
+    CAPTURE(velocity);
+    const auto u = libremidi::from_midi1::note_on(2, 60, velocity);
+    CHECK(to_midi1(u) == std::vector<uint8_t>{0x92, 60, uint8_t(velocity)});
+    CHECK(libremidi::as_midi1::note_on(u).velocity == velocity);
+  }
+}
+
 // MIDI 1 devices, notably with running status, release notes with a note on of
 // velocity 0. It must not become an audible note on in MIDI 2 (M2-104-UM,
 // D.3.1), nor come back to MIDI 1 as a note on.
@@ -715,6 +726,11 @@ TEST_CASE("A MIDI 1 note on of velocity 0 is a note off in MIDI 2", "[midi_conve
     CHECK(u.data[1] == expected.data[1]);
     CHECK(to_midi1(u) == std::vector<uint8_t>{0x82, 60, 64});
   };
+
+  SECTION("from_midi1::note_on")
+  {
+    check(libremidi::from_midi1::note_on(2, 60, 0));
+  }
 
   SECTION("ump_from_midi1")
   {

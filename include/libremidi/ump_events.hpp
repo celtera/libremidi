@@ -65,10 +65,11 @@ inline libremidi::ump pitch_bend(uint8_t group, uint8_t channel, uint32_t value)
 
 NAMESPACE_LIBREMIDI::from_midi1
 {
+//! vel: a MIDI 1 velocity. As in MIDI 1, 0 is a note off.
 inline libremidi::ump note_on(uint8_t channel, uint8_t pitch, uint8_t vel)
 {
   libremidi::ump u;
-  const int64_t msg = cmidi2_ump_midi2_note_on(0, channel, pitch, 0, u7_to_u16(vel), 0);
+  const int64_t msg = midi1_note_on_to_midi2(0, channel, pitch, vel, u7_to_u16(vel));
   cmidi2_reverse(msg, u.data);
   return u;
 }
