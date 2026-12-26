@@ -766,3 +766,16 @@ TEST_CASE("MCU channel events and 14-bit fader round trip", "[mcu]")
   }
   CHECK(faders == 18);
 }
+
+TEST_CASE("MCU protocol object has a valid device type by default", "[mcu]")
+{
+  // The storage is filled first, so that an uninitialized field is seen
+  using rcp = libremidi::remote_control_protocol;
+  alignas(rcp) unsigned char storage[sizeof(rcp)];
+  std::memset(storage, 0xAB, sizeof(storage));
+  auto* protocol = new (storage) rcp;
+  const auto query = protocol->device_query();
+  REQUIRE(query.size() == 7);
+  CHECK(query[4] == 0x14);
+  protocol->~rcp();
+}
