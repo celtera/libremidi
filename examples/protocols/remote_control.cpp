@@ -39,7 +39,6 @@ void help(char * argv0){
       "\nOptions:\n"
       "  <portname>     Also see example midiprobe for currently connected MIDI ports and their names\n"
       "  <device-type>  Type of device (in hex) to control, will not work if wrong (default = 14)\n"
-      "                 05 (mackie hui)\n"
       "                 10 (logic control)\n"
       "                 11 (logic control xt)\n"
       "                 14 (mackie control)\n"
