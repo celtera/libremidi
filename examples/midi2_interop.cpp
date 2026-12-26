@@ -14,6 +14,7 @@
 #include <bitset>
 #include <chrono>
 #include <cstdlib>
+#include <stdexcept>
 #include <thread>
 #include <iostream>
 
@@ -46,9 +47,10 @@ struct midi_ci_processor
     // Opening midi input and output
     {
       auto pi = obs.get_input_ports();
-      if (pi.empty())
+      // The first port is usually the system's own
+      if (pi.size() < 2)
       {
-        throw "No MIDI 2 input device found\n";
+        throw std::runtime_error("No MIDI 2 input device found");
       }
 
       for (const auto& port : pi)
@@ -56,21 +58,23 @@ struct midi_ci_processor
         std::cout << "In: " << port.port_name << " | " << port.display_name << std::endl;
       }
 
-      midiin.open_port(pi[1]);
+      if (auto err = midiin.open_port(pi[1]); err != stdx::error{})
+        err.throw_exception();
     }
 
     {
       auto po = obs.get_output_ports();
-      if (po.empty())
+      if (po.size() < 2)
       {
-        throw "No MIDI 2 output device found\n";
+        throw std::runtime_error("No MIDI 2 output device found");
       }
 
       for (const auto& port : po)
       {
         std::cout << "Out: " << port.port_name << " | " << port.display_name << std::endl;
       }
-      midiout.open_port(po[1]);
+      if (auto err = midiout.open_port(po[1]); err != stdx::error{})
+        err.throw_exception();
     }
   }
 

@@ -131,8 +131,7 @@ int main(int argc, char** argv)
     {
       if (item == selected)
       {
-        in.open_port(port);
-        if (!in.is_port_open())
+        if (in.open_port(port) != stdx::error{})
         {
           QMessageBox::warning(
               &main, QString("Error !"),
@@ -153,8 +152,7 @@ int main(int argc, char** argv)
     {
       if (item == selected)
       {
-        out.open_port(port);
-        if (!out.is_port_open())
+        if (out.open_port(port) != stdx::error{})
         {
           QMessageBox::warning(
               &main, QString("Error !"),

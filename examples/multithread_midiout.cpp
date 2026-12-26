@@ -55,6 +55,7 @@ private:
 };
 
 int main()
+try
 {
   #if defined(_WIN32) && __has_include(<winrt/base.h>)
   // Necessary for using WinUWP and WinMIDI, must be done as early as possible in your main()
@@ -75,7 +76,8 @@ int main()
     std::exit(1);
   }
   libremidi::midi_out output;
-  output.open_port(ports.front());
+  if (auto err = output.open_port(ports.front()); err != stdx::error{})
+    err.throw_exception();
 
   // Create a message queue for communication
   threadsafe_queue<libremidi::message> queue;
@@ -118,6 +120,11 @@ int main()
   std::cout << "Sent " << k << " messages over " << num_threads << " threads in "
             << std::chrono::duration_cast<std::chrono::milliseconds>(clk::now() - t0).count()
             << " milliseconds\n";
+}
+catch (const std::exception& error)
+{
+  std::cerr << error.what() << std::endl;
+  return EXIT_FAILURE;
 }
 #else
 int main() { }
