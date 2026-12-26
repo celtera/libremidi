@@ -96,7 +96,7 @@ TEST_CASE("ALSA snapshots do not start a hotplug thread", "[observer][alsa]")
   using Observer = seq::observer_threaded<seq::observer_configuration>;
   Observer snapshot{{}, {}};
   if (!snapshot.seq)
-    return;
+    SKIP("the ALSA sequencer is not available");
   CHECK_FALSE(snapshot.thread.joinable());
   (void)snapshot.get_input_ports();
   (void)snapshot.get_output_ports();
