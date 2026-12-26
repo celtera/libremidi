@@ -34,7 +34,7 @@ int main()
   winrt::init_apartment();
 #endif
 
-  auto api = libremidi::API::ALSA_SEQ;
+  auto api = libremidi::midi1::default_api();
   libremidi::observer observer{{.track_any = true}, api};
   if (observer.get_input_ports().empty())
     return 1;
