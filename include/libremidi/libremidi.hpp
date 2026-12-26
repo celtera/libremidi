@@ -98,6 +98,10 @@ public:
   [[nodiscard]] std::vector<libremidi::input_port> get_input_ports() const noexcept;
   [[nodiscard]] std::vector<libremidi::output_port> get_output_ports() const noexcept;
 
+  //! Return the available UMP endpoints, with their function blocks.
+  //! Empty with the back-ends other than the ALSA sequencer ones for now.
+  [[nodiscard]] std::vector<libremidi::ump_endpoint_info> get_endpoints() const noexcept;
+
 private:
   std::unique_ptr<class observer_api> m_impl;
 };
