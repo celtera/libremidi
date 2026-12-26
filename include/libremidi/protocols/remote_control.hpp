@@ -36,7 +36,6 @@ struct remote_control_protocol
   enum class device_type : uint8_t
   {
     no_type = 0,
-    mackie_hui = 0x05,
     logic_control = 0x10,
     logic_control_xt = 0x11,
     mackie_control = 0x14,
@@ -44,8 +43,7 @@ struct remote_control_protocol
   };
   static bool device_type_is_valid( uint8_t type )
   {
-    return (type == libremidi::to_underlying(device_type::mackie_hui) ||
-        type == libremidi::to_underlying(device_type::logic_control) ||
+    return (type == libremidi::to_underlying(device_type::logic_control) ||
         type == libremidi::to_underlying(device_type::logic_control_xt) ||
         type == libremidi::to_underlying(device_type::mackie_control) ||
         type == libremidi::to_underlying(device_type::mackie_control_xt));
