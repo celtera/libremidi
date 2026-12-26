@@ -856,8 +856,20 @@ struct remote_control_processor : libremidi::error_handler
     configuration.midi_out(ce::control_change(1, to_underlying(c), value));
   }
 
+  /**
+   * Set the led ring of a V-Pot.
+   *
+   * @param index   index of the V-Pot (0-7), others are ignored
+   * @param state   led underneath the V-Pot
+   * @param mode    how the ring shows the value
+   * @param value   0 = off, limited to vpot_max_value of the mode
+   */
   inline void vpot(uint8_t index, bool state, remote_control_protocol::led_ring_mode mode, uint8_t value)
   {
+    if (index >= rcp::channel_count || to_underlying(mode) >= std::size(rcp::vpot_max_value))
+      return;
+    value = std::min(value, rcp::vpot_max_value[to_underlying(mode)]);
+
     control(
       (remote_control_protocol::mixer_control)(libremidi::to_underlying(remote_control_protocol::mixer_control::vpot_led_0) + index),
       (state ? remote_control_protocol::vpot_mask_state : 0) | remote_control_protocol::vpot_mode_bits[(uint8_t)mode] | value
