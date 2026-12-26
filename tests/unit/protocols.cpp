@@ -823,3 +823,25 @@ TEST_CASE("MCU led rings only get valid values", "[mcu]")
   client.vpot(0, false, static_cast<rcp::led_ring_mode>(4), 1);
   CHECK(sent.empty());
 }
+
+TEST_CASE("MCU LCD cells are always written in full", "[mcu]")
+{
+  using namespace std::literals;
+  std::vector<libremidi::message> sent;
+  libremidi::rcp_configuration config;
+  config.midi_out = [&](auto&& msg) { sent.push_back(std::move(msg)); };
+  libremidi::remote_control_client_processor client{std::move(config)};
+
+  client.update_lcd_ch_line({}, 1, 0);
+  client.update_lcd_ch_line("ab\0cd"sv, 1, 0);
+  client.update_lcd_ch_line("longer than a cell", 1, 0);
+  REQUIRE(sent.size() == 3);
+  const std::string_view expected[]{"       "sv, "ab\0cd  "sv, "longer "sv};
+  for (int i = 0; i < 3; i++)
+  {
+    // Header, position, 7 characters, end
+    REQUIRE(sent[i].size() == 15);
+    CHECK(sent[i][6] == 7);
+    CHECK(std::equal(expected[i].begin(), expected[i].end(), sent[i].bytes.begin() + 7));
+  }
+}

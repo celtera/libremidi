@@ -1064,15 +1064,15 @@ struct remote_control_client_processor : remote_control_processor
       return;
 
     // Prefill segment with spaces
-    char buf[8] = {0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0};
+    char buf[7] = {0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20};
 
     int len = int(std::ssize(v));
     if (len > remote_control_protocol::lcd_channel_line_len)
       len = remote_control_protocol::lcd_channel_line_len;
 
-    std::memcpy(buf, v.data(), len);
+    std::copy_n(v.data(), len, buf);
 
-    auto res = impl.update_lcd(buf, remote_control_protocol::lcd_channel_offset[ch][line]);
+    auto res = impl.update_lcd(std::string_view(buf, remote_control_protocol::lcd_channel_line_len), remote_control_protocol::lcd_channel_offset[ch][line]);
 
     if (!res.empty())
       configuration.midi_out(std::move(res));
