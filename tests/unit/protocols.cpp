@@ -779,3 +779,15 @@ TEST_CASE("MCU protocol object has a valid device type by default", "[mcu]")
   CHECK(query[4] == 0x14);
   protocol->~rcp();
 }
+
+TEST_CASE("MCU relative values survive a round trip", "[mcu]")
+{
+  using rcp = libremidi::remote_control_protocol;
+  for (int value = -63; value <= 63; value++)
+  {
+    const int midi = rcp::relative_value_to_midi(value);
+    CHECK(midi >= 0);
+    CHECK(midi <= 127);
+    CHECK(rcp::relative_midi_to_value(midi) == value);
+  }
+}
