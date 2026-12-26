@@ -12,7 +12,6 @@
 #include <cinttypes>
 #include <cstdint>
 #include <cstdio>
-#include <iostream>
 #include <functional>
 #include <span>
 
@@ -775,6 +774,9 @@ struct remote_control_processor : libremidi::error_handler
 
   /**
    *
+   * The bytes are written by on_midi(). Only call this from the thread that calls
+   * on_midi(). For any other thread, copy the bytes given to on_version.
+   *
    * @return if version never received version it will be all zeros (also if received all zeros as version..)
    * @see firmware_version_request()
    * @see rcp_configuration::on_version()
@@ -962,7 +964,6 @@ struct remote_control_client_processor : remote_control_processor
         break;
       }
       default:
-        std::cerr << "Unhandled MIDI message" << std::endl;
         break;
     }
   }
