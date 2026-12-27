@@ -87,7 +87,10 @@ public:
 
   stdx::error close_port() override
   {
-    return do_close_port([this] { return !m_queue.empty(); });
+    auto ret = do_close_port([this] { return !m_queue.empty(); });
+    // Do not send what could not leave in time to the next port opened.
+    m_queue.clear();
+    return ret;
   }
 
   stdx::error send_message(const unsigned char* message, std::size_t size) override

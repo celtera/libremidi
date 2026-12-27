@@ -39,6 +39,9 @@ struct jack_output_configuration
   std::function<void(jack_callback)> set_process_func{};
   std::function<void(int64_t)> clear_process_func{};
 
+  // Messages wait here for the next JACK cycle. When it is full, sending waits for space, and
+  // fails with std::errc::no_buffer_space if there is none after a second (for instance when
+  // the client is not active), or at once in the process callback.
   int32_t ringbuffer_size = 16384;
   bool direct = false;
 };
