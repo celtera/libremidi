@@ -467,7 +467,8 @@ public:
   // Fires from reconnect(), on the calling thread, immediately before the
   // loop, context and core are destroyed — they are still valid inside the
   // callback, which is where a holder must destroy the pw_streams and proxies
-  // it built on them. The loop lock is not held; take it as usual.
+  // it built on them. The loop lock is not held; take it as usual, but then do
+  // not end this subscription from a callback on the loop: see unsubscribe().
   [[nodiscard]] subscription on_invalidated(std::function<void()> fn)
   {
     return add_subscriber(m_subs_invalidated, std::move(fn));
@@ -499,7 +500,10 @@ public:
   // again: what it uses can be destroyed. When it is running on another thread,
   // this waits until it returns, so do not hold a lock that the callback takes,
   // nor the loop lock if the callback calls synchronize().
-  // A callback can also remove itself, or any other one.
+  // A callback can also remove itself, or any other one, with one exception: a
+  // callback on the loop holds the loop lock, so it must not remove an
+  // on_invalidated() callback which takes that lock. During a reconnect(), each
+  // would wait for the other forever.
   void unsubscribe(std::uint64_t id) noexcept
   {
     (void)(remove_subscriber(m_subs_state, id) || remove_subscriber(m_subs_invalidated, id)
@@ -998,8 +1002,12 @@ private:
       clear_graph();
     }
 
+    // Cleared, as they are not installed again when the daemon cannot be reached:
+    // the next tear_down() would remove them from the core which is freed below.
     spa_hook_remove(&m_core_listener);
+    spa_zero(m_core_listener);
     spa_hook_remove(&m_registry_listener);
+    spa_zero(m_registry_listener);
     if (m_default_metadata_proxy)
     {
       spa_hook_remove(&m_default_metadata_listener);

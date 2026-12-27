@@ -312,7 +312,9 @@ int main()
   using states = std::vector<lpw::connection_state>;
   const auto restart = [&](bool with_defaults = false) {
     daemon.kill();
-    if (daemon.start(with_defaults))
+    // The socket exists before the daemon answers
+    if (daemon.start(with_defaults)
+        && eventually([] { return lpw::context::make(lpw::shared_instance())->ok(); }))
       return;
     std::fprintf(stderr, "FAIL: the daemon did not start again\n");
     std::_Exit(EXIT_FAILURE);
@@ -457,6 +459,21 @@ int main()
     {
       std::printf("this pipewire cannot publish default devices; skipping\n");
     }
+  }
+
+  // 9. Reconnections while there is no daemon yet
+  {
+    restart();
+    auto ctx3 = lpw::context::make(lpw::shared_instance());
+    auto ctx4 = lpw::context::make(lpw::shared_instance());
+    check(ctx3->ok() && ctx4->ok(), "two connections");
+    daemon.kill();
+    check(!ctx3->reconnect() && !ctx3->reconnect(), "no reconnection without a daemon");
+    check(!ctx4->reconnect(), "nor for the other one");
+    ctx4.reset();
+    restart();
+    check(ctx3->reconnect() && ctx3->synchronize(), "reconnection once the daemon is back");
+    check(!ctx3->snapshot().nodes.empty(), "with its graph");
   }
 
   std::printf("%s: pipewire_lost_connection\n", failures ? "FAIL" : "PASS");
