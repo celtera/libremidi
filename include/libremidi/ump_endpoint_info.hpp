@@ -13,19 +13,32 @@ NAMESPACE_LIBREMIDI
 {
 
 /// Identifies a range of MIDI 2.0 groups (0-15)
+///
+/// The two fields are kept as the endpoint gave them. Groups after 15 do not
+/// exist: they are never part of the range, however long it is.
 struct group_range
 {
   uint8_t first_group{0};
   uint8_t num_groups{1};
 
-  constexpr bool contains(uint8_t group) const noexcept
+  /// Whether the range does not have any group, e.g. {0, 0} or {16, 1}
+  [[nodiscard]] constexpr bool empty() const noexcept
   {
-    return group >= first_group && group < first_group + num_groups;
+    return num_groups == 0 || first_group > 15;
   }
 
-  constexpr uint8_t last_group() const noexcept
+  [[nodiscard]] constexpr bool contains(uint8_t group) const noexcept
   {
-    return first_group + num_groups - 1;
+    return group <= 15 && group >= first_group && group < first_group + num_groups;
+  }
+
+  /// Last group of the range, at most 15. An empty range does not have any.
+  [[nodiscard]] constexpr std::optional<uint8_t> last_group() const noexcept
+  {
+    if (empty())
+      return std::nullopt;
+    const int last = first_group + num_groups - 1;
+    return static_cast<uint8_t>(last < 15 ? last : 15);
   }
 
   bool operator==(const group_range&) const noexcept = default;
@@ -51,7 +64,7 @@ enum class function_block_ui_hint : uint8_t
 /// Information about a MIDI 2.0 Function Block
 struct function_block_info
 {
-  /// Block identifier (0-31 typically, though spec allows 0-255)
+  /// Block identifier (0-31, in a field of 7 bits)
   uint8_t block_id{0};
 
   /// MIDI-CI version supported (0 = no MIDI-CI)
@@ -134,10 +147,6 @@ struct jr_timestamp_caps
 /// Complete information about a UMP Endpoint
 struct LIBREMIDI_EXPORT ump_endpoint_info
 {
-  /// Which API is this port for. port_information objects are in general
-  /// not useable for different APIs than the API of the observer that created them.
-  libremidi::API api{};
-
   /// Handle to the API client object if the API provides one
   // ALSA Raw: unused
   // ALSA Seq: snd_seq_t*
@@ -183,6 +192,19 @@ struct LIBREMIDI_EXPORT ump_endpoint_info
   /// Display name for UI
   std::string display_name{};
 
+  /// Function blocks in this endpoint
+  std::vector<function_block_info> function_blocks{};
+
+  /// Device identity information
+  std::optional<midi_device_identity> device_identity{};
+
+  /// Which API is this port for. port_information objects are in general
+  /// not useable for different APIs than the API of the observer that created them.
+  libremidi::API api{};
+
+  /// How the endpoint is connected, as for ports
+  libremidi::transport_type transport{};
+
   /// UMP format version supported
   ump_version version{};
 
@@ -195,17 +217,8 @@ struct LIBREMIDI_EXPORT ump_endpoint_info
   /// Jitter Reduction Timestamp capabilities
   jr_timestamp_caps jr_timestamps{};
 
-  /// Device identity information
-  std::optional<midi_device_identity> device_identity{};
-
-  /// How the endpoint is connected, as for ports
-  libremidi::transport_type transport{};
-
   /// Whether function blocks are static (won't change at runtime)
   bool static_function_blocks{false};
-
-  /// Function blocks in this endpoint
-  std::vector<function_block_info> function_blocks{};
 
   /// Check if this endpoint supports MIDI 2.0 Protocol
   [[nodiscard]] bool supports_midi2() const noexcept
@@ -221,26 +234,26 @@ struct LIBREMIDI_EXPORT ump_endpoint_info
            || supported_protocols == midi_protocol::both;
   }
 
-  /// Get function blocks that can receive messages
+  /// Get active function blocks that can receive messages
   /// Pass e.g. a lambda such as
   /// [] (const libremidi::function_block_info& fblock) { }
-  void input_blocks(auto callback) const noexcept
+  void input_blocks(auto&& callback) const
   {
     for (const auto& fb : function_blocks)
       if (fb.can_receive() && fb.active)
         callback(fb);
   }
 
-  /// Get function blocks that can send messages
-  void output_blocks(auto callback) const noexcept
+  /// Get active function blocks that can send messages
+  void output_blocks(auto&& callback) const
   {
     for (const auto& fb : function_blocks)
       if (fb.can_send() && fb.active)
         callback(fb);
   }
 
-  /// Get bidirectional function blocks
-  void bidirectional_blocks(auto callback) const noexcept
+  /// Get active bidirectional function blocks
+  void bidirectional_blocks(auto&& callback) const
   {
     for (const auto& fb : function_blocks)
       if (fb.direction == function_block_direction::bidirectional && fb.active)
@@ -256,11 +269,28 @@ struct LIBREMIDI_EXPORT ump_endpoint_info
     return nullptr;
   }
 
-  /// Find function block containing a specific group
+  /// Find the first active function block containing a specific group.
+  /// Blocks can share a group, e.g. an input and an output: when the direction
+  /// matters, pass it.
   [[nodiscard]] const function_block_info* find_block_for_group(uint8_t group) const noexcept
   {
     for (const auto& fb : function_blocks)
       if (fb.groups.contains(group) && fb.active)
+        return &fb;
+    return nullptr;
+  }
+
+  /// Find the first active function block containing a specific group, which can
+  /// receive (input), send (output) or do both (bidirectional).
+  /// A bidirectional block is also found as an input or as an output.
+  [[nodiscard]] const function_block_info*
+  find_block_for_group(uint8_t group, function_block_direction direction) const noexcept
+  {
+    const bool receive = direction != function_block_direction::output;
+    const bool send = direction != function_block_direction::input;
+    for (const auto& fb : function_blocks)
+      if (fb.groups.contains(group) && fb.active && (!receive || fb.can_receive())
+          && (!send || fb.can_send()))
         return &fb;
     return nullptr;
   }
