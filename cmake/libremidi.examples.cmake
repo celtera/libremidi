@@ -38,6 +38,7 @@ if(LIBREMIDI_HAS_STD_FLAT_SET AND LIBREMIDI_HAS_STD_PRINTLN)
 endif()
 
 add_example(protocols/remote_control)
+add_example(protocols/mpe)
 
 if(LIBREMIDI_NI_MIDI2)
   add_example(midi2_interop)
