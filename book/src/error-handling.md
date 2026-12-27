@@ -25,6 +25,12 @@ after 50 ms: the error is returned with a warning, the `midi_in` can open
 another port, and nothing more is received from the device. The few buffers that
 the driver may still be using are leaked on purpose.
 
+Sending a sysex on WinMM waits until the driver has sent it. If the driver keeps
+it for much longer than a MIDI cable would need (twice that time, plus two
+seconds), `send_message` returns `std::errc::timed_out`. Further sysex messages
+are refused with `std::errc::device_or_resource_busy` until the driver has
+finished with that one; other messages are still sent.
+
 ## Error callbacks
 
 It is also possible to set a callback function which will be invoked upon error, for the `midi_in`, `observer` `midi_out` classes.
