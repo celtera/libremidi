@@ -147,6 +147,7 @@ target_sources(libremidi PRIVATE
     include/libremidi/port_comparison.hpp
     include/libremidi/port_information.hpp
     include/libremidi/output_configuration.hpp
+    include/libremidi/ump_endpoint_info.hpp
     include/libremidi/ump_events.hpp
 
     include/libremidi/reader.hpp

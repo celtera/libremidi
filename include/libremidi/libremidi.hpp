@@ -64,6 +64,7 @@
 #include <libremidi/message.hpp>
 #include <libremidi/observer_configuration.hpp>
 #include <libremidi/output_configuration.hpp>
+#include <libremidi/ump_endpoint_info.hpp>
 
 #if LIBREMIDI_NI_MIDI2_COMPAT
   #include <midi/sysex.h>
