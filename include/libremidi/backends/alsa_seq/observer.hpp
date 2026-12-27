@@ -100,6 +100,10 @@ public:
         return;
       }
     }
+
+    // Only once we listen: the events of a client which opens or closes while we
+    // list are then in the queue. An event about what is already known is ignored.
+    enumerate_endpoints();
   }
 
   std::optional<client_info>
@@ -223,7 +227,6 @@ public:
 
   void init_all_ports()
   {
-    enumerate_endpoints();
     alsa_seq::for_all_ports(
         snd, this->seq, [this](snd_seq_client_info_t& client, snd_seq_port_info_t& port) {
       int clt = snd.seq.client_info_get_client(&client);

@@ -114,11 +114,60 @@ TEST_CASE("ALSA snapshots do not start a hotplug thread", "[observer][alsa]")
 
   #include <algorithm>
   #include <chrono>
+  #include <memory>
   #include <mutex>
   #include <optional>
   #include <string>
   #include <thread>
+  #include <utility>
   #include <vector>
+
+namespace
+{
+using namespace std::chrono_literals;
+
+// What an observer reports about the client with a given name
+struct client_events
+{
+  std::string name;
+  std::mutex mtx{};
+  std::vector<std::pair<std::string, libremidi::ump_endpoint_info>> endpoints{};
+
+  void follow(libremidi::observer_configuration& conf)
+  {
+    const auto endpoint = [this](const char* what) {
+      return [this, what](const libremidi::ump_endpoint_info& ep) {
+        std::lock_guard _{mtx};
+        if (ep.name == name)
+          endpoints.emplace_back(what, ep);
+      };
+    };
+    conf.endpoint_added = endpoint("added");
+    conf.endpoint_updated = endpoint("updated");
+    conf.endpoint_removed = endpoint("removed");
+  }
+
+  // Up to 5 seconds
+  bool wait(auto condition)
+  {
+    for (int i = 0; i < 250; i++)
+    {
+      {
+        std::lock_guard _{mtx};
+        if (condition())
+          return true;
+      }
+      std::this_thread::sleep_for(20ms);
+    }
+    return false;
+  }
+
+  bool wait_for_last(const std::string& what)
+  {
+    return wait([&] { return !endpoints.empty() && endpoints.back().first == what; });
+  }
+};
+}
 
 TEST_CASE("an ALSA client is one endpoint, followed until it closes", "[observer][endpoint]")
 {
@@ -126,34 +175,12 @@ TEST_CASE("an ALSA client is one endpoint, followed until it closes", "[observer
   SKIP("GH runners do not have MIDI support");
   #endif
 
-  using namespace std::chrono_literals;
-  static const std::string name = "libremidi-endpoint-test";
-  const auto is_ours = [](const libremidi::ump_endpoint_info& ep) { return ep.name == name; };
+  const std::string name = "libremidi-endpoint-test";
+  const auto is_ours = [&](const libremidi::ump_endpoint_info& ep) { return ep.name == name; };
 
-  std::mutex mtx;
-  std::vector<std::pair<std::string, libremidi::ump_endpoint_info>> events;
-  const auto record = [&](const char* what) {
-    return [&, what](const libremidi::ump_endpoint_info& ep) {
-      std::lock_guard _{mtx};
-      if (is_ours(ep))
-        events.emplace_back(what, ep);
-    };
-  };
-  const auto wait_for_events = [&](std::size_t count) {
-    for (int i = 0; i < 100; i++)
-    {
-      {
-        std::lock_guard _{mtx};
-        if (events.size() >= count)
-          return;
-      }
-      std::this_thread::sleep_for(20ms);
-    }
-  };
-
+  client_events seen{name};
   libremidi::observer_configuration conf{.track_any = true, .notify_in_constructor = false};
-  conf.endpoint_added = record("added");
-  conf.endpoint_removed = record("removed");
+  seen.follow(conf);
   libremidi::observer obs{conf, libremidi::alsa_seq::observer_configuration{}};
 
   {
@@ -161,22 +188,23 @@ TEST_CASE("an ALSA client is one endpoint, followed until it closes", "[observer
     // The client exists, but does not have any port yet
     std::this_thread::sleep_for(300ms);
     {
-      std::lock_guard _{mtx};
-      CHECK(events.empty());
+      std::lock_guard _{seen.mtx};
+      CHECK(seen.endpoints.empty());
     }
     if (out.open_virtual_port("out") != stdx::error{})
       SKIP("The ALSA sequencer is not available");
-    wait_for_events(1);
+    CHECK(seen.wait_for_last("added"));
 
     const auto endpoints = obs.get_endpoints();
     CHECK(std::count_if(endpoints.begin(), endpoints.end(), is_ours) == 1);
   }
-  wait_for_events(2);
+  CHECK(seen.wait_for_last("removed"));
 
   const auto endpoints = obs.get_endpoints();
   CHECK(std::count_if(endpoints.begin(), endpoints.end(), is_ours) == 0);
 
-  std::lock_guard _{mtx};
+  std::lock_guard _{seen.mtx};
+  const auto& events = seen.endpoints;
   REQUIRE(events.size() == 2);
   CHECK(events[0].first == "added");
   CHECK(events[1].first == "removed");
@@ -184,6 +212,52 @@ TEST_CASE("an ALSA client is one endpoint, followed until it closes", "[observer
   REQUIRE(events[0].second.function_blocks.size() == 1);
   CHECK(events[0].second.function_blocks[0].can_send());
   CHECK_FALSE(events[0].second.function_blocks[0].can_receive());
+}
+
+TEST_CASE("an ALSA client which opens while the observer starts is reported once",
+          "[observer][endpoint]")
+{
+  #if defined(LIBREMIDI_CI)
+  SKIP("GH runners do not have MIDI support");
+  #endif
+
+  const auto open = [](const std::string& name) {
+    auto out = std::make_unique<libremidi::midi_out>(
+        libremidi::output_configuration{},
+        libremidi::alsa_seq::output_configuration{.client_name = name});
+    if (out->open_virtual_port("out") != stdx::error{})
+      out.reset();
+    return out;
+  };
+
+  // At least one port to report, from the constructor of the observer
+  const auto existing = open("libremidi-existing-test");
+  if (!existing)
+    SKIP("The ALSA sequencer is not available");
+
+  std::unique_ptr<libremidi::midi_out> late;
+  bool opened = false;
+  client_events seen{"libremidi-late-test"};
+  libremidi::observer_configuration conf{.track_any = true, .notify_in_constructor = true};
+  seen.follow(conf);
+  conf.input_added = [&](const libremidi::input_port&) {
+    if (!std::exchange(opened, true))
+      late = open(seen.name);
+  };
+  libremidi::observer obs{conf, libremidi::alsa_seq::observer_configuration{}};
+  REQUIRE(opened);
+  REQUIRE(late);
+
+  CHECK(seen.wait_for_last("added"));
+  // Its events are still in the queue: they must not report it again
+  std::this_thread::sleep_for(500ms);
+  late.reset();
+  CHECK(seen.wait_for_last("removed"));
+
+  std::lock_guard _{seen.mtx};
+  REQUIRE(seen.endpoints.size() == 2);
+  CHECK(seen.endpoints[0].first == "added");
+  CHECK(seen.endpoints[1].first == "removed");
 }
 
   #if LIBREMIDI_ALSA_HAS_UMP
@@ -281,5 +355,186 @@ TEST_CASE("the group of an ALSA port is not its number", "[observer][endpoint]")
   CHECK(ep->function_blocks[1].groups.first_group == 0);
   CHECK(ep->function_blocks[16].groups.first_group == 4);
 }
+
+    #if LIBREMIDI_ALSA_HAS_UMP_SEQ_EVENTS
+TEST_CASE("an ALSA client with a UMP endpoint is read and followed", "[observer][endpoint]")
+{
+      #if defined(LIBREMIDI_CI)
+  SKIP("GH runners do not have MIDI support");
+      #endif
+
+  using namespace libremidi;
+  dylib_loader lib{"libasound.so.2"};
+  if (!lib)
+    SKIP("libasound is not available");
+      #define ALSA_FUNCTION(name)                               \
+        const auto name = lib.symbol<decltype(&::name)>(#name); \
+        REQUIRE(name)
+  ALSA_FUNCTION(snd_seq_open);
+  ALSA_FUNCTION(snd_seq_close);
+  ALSA_FUNCTION(snd_seq_create_ump_endpoint);
+  ALSA_FUNCTION(snd_seq_create_ump_block);
+  ALSA_FUNCTION(snd_seq_set_ump_block_info);
+  ALSA_FUNCTION(snd_ump_endpoint_info_malloc);
+  ALSA_FUNCTION(snd_ump_endpoint_info_free);
+  ALSA_FUNCTION(snd_ump_endpoint_info_set_name);
+  ALSA_FUNCTION(snd_ump_endpoint_info_set_product_id);
+  ALSA_FUNCTION(snd_ump_endpoint_info_set_protocol_caps);
+  ALSA_FUNCTION(snd_ump_endpoint_info_set_protocol);
+  ALSA_FUNCTION(snd_ump_endpoint_info_set_num_blocks);
+  ALSA_FUNCTION(snd_ump_endpoint_info_set_version);
+  ALSA_FUNCTION(snd_ump_endpoint_info_set_manufacturer_id);
+  ALSA_FUNCTION(snd_ump_endpoint_info_set_family_id);
+  ALSA_FUNCTION(snd_ump_endpoint_info_set_model_id);
+  ALSA_FUNCTION(snd_ump_endpoint_info_set_sw_revision);
+  ALSA_FUNCTION(snd_ump_block_info_malloc);
+  ALSA_FUNCTION(snd_ump_block_info_free);
+  ALSA_FUNCTION(snd_ump_block_info_set_block_id);
+  ALSA_FUNCTION(snd_ump_block_info_set_active);
+  ALSA_FUNCTION(snd_ump_block_info_set_flags);
+  ALSA_FUNCTION(snd_ump_block_info_set_direction);
+  ALSA_FUNCTION(snd_ump_block_info_set_ui_hint);
+  ALSA_FUNCTION(snd_ump_block_info_set_first_group);
+  ALSA_FUNCTION(snd_ump_block_info_set_num_groups);
+  ALSA_FUNCTION(snd_ump_block_info_set_midi_ci_version);
+  ALSA_FUNCTION(snd_ump_block_info_set_sysex8_streams);
+  ALSA_FUNCTION(snd_ump_block_info_set_name);
+      #undef ALSA_FUNCTION
+
+  client_events seen{"libremidi-ump-endpoint-test"};
+  observer_configuration conf{.track_any = true, .notify_in_constructor = false};
+  seen.follow(conf);
+  observer obs{conf, alsa_seq::observer_configuration{}};
+
+  snd_seq_t* raw{};
+  if (snd_seq_open(&raw, "default", SND_SEQ_OPEN_DUPLEX, 0) < 0)
+    SKIP("The ALSA sequencer is not available");
+  std::unique_ptr<snd_seq_t, decltype(snd_seq_close)> seq{raw, snd_seq_close};
+
+  {
+    snd_ump_endpoint_info_t* info{};
+    REQUIRE(snd_ump_endpoint_info_malloc(&info) == 0);
+    snd_ump_endpoint_info_set_name(info, seen.name.c_str());
+    snd_ump_endpoint_info_set_product_id(info, "serial-1234");
+    snd_ump_endpoint_info_set_protocol_caps(
+        info, SND_UMP_EP_INFO_PROTO_MIDI1 | SND_UMP_EP_INFO_PROTO_MIDI2
+                  | SND_UMP_EP_INFO_PROTO_JRTS_TX);
+    snd_ump_endpoint_info_set_protocol(info, SND_UMP_EP_INFO_PROTO_MIDI2);
+    snd_ump_endpoint_info_set_num_blocks(info, 2);
+    snd_ump_endpoint_info_set_version(info, 0x0102);
+    snd_ump_endpoint_info_set_manufacturer_id(info, 0x123456);
+    snd_ump_endpoint_info_set_family_id(info, 0x0102);
+    snd_ump_endpoint_info_set_model_id(info, 0x0304);
+    const unsigned char revision[4]{1, 2, 3, 4};
+    snd_ump_endpoint_info_set_sw_revision(info, revision);
+    const int err = snd_seq_create_ump_endpoint(seq.get(), info, 8);
+    snd_ump_endpoint_info_free(info);
+    if (err < 0)
+      SKIP("The ALSA sequencer does not support UMP endpoints");
+  }
+
+  snd_ump_block_info_t* raw_block{};
+  REQUIRE(snd_ump_block_info_malloc(&raw_block) == 0);
+  std::unique_ptr<snd_ump_block_info_t, decltype(snd_ump_block_info_free)> block{
+      raw_block, snd_ump_block_info_free};
+  snd_ump_block_info_set_block_id(block.get(), 0);
+  snd_ump_block_info_set_active(block.get(), 1);
+  snd_ump_block_info_set_direction(block.get(), SND_UMP_DIR_INPUT);
+  snd_ump_block_info_set_ui_hint(block.get(), SND_UMP_BLOCK_UI_HINT_RECEIVER);
+  snd_ump_block_info_set_first_group(block.get(), 0);
+  snd_ump_block_info_set_num_groups(block.get(), 2);
+  snd_ump_block_info_set_midi_ci_version(block.get(), 2);
+  snd_ump_block_info_set_sysex8_streams(block.get(), 3);
+  snd_ump_block_info_set_name(block.get(), "in");
+  REQUIRE(snd_seq_create_ump_block(seq.get(), 0, block.get()) == 0);
+
+  snd_ump_block_info_set_block_id(block.get(), 1);
+  snd_ump_block_info_set_flags(block.get(), SND_UMP_BLOCK_IS_MIDI1 | SND_UMP_BLOCK_IS_LOWSPEED);
+  snd_ump_block_info_set_direction(block.get(), SND_UMP_DIR_OUTPUT);
+  snd_ump_block_info_set_ui_hint(block.get(), SND_UMP_BLOCK_UI_HINT_SENDER);
+  snd_ump_block_info_set_first_group(block.get(), 4);
+  snd_ump_block_info_set_num_groups(block.get(), 1);
+  snd_ump_block_info_set_midi_ci_version(block.get(), 1);
+  snd_ump_block_info_set_sysex8_streams(block.get(), 0);
+  snd_ump_block_info_set_name(block.get(), "out");
+  REQUIRE(snd_seq_create_ump_block(seq.get(), 1, block.get()) == 0);
+
+  // Wait until the observer read both blocks, then handled what remains
+  REQUIRE(seen.wait([&] {
+    return !seen.endpoints.empty() && seen.endpoints.back().second.function_blocks.size() == 2;
+  }));
+  std::this_thread::sleep_for(500ms);
+
+  ump_endpoint_info ep;
+  {
+    std::lock_guard _{seen.mtx};
+    CHECK(seen.endpoints.front().first == "added");
+    for (std::size_t i = 1; i < seen.endpoints.size(); i++)
+      CHECK(seen.endpoints[i].first == "updated");
+    ep = seen.endpoints.back().second;
+    seen.endpoints.clear();
+  }
+
+  CHECK(ep.name == seen.name);
+  CHECK(ep.display_name == seen.name);
+  CHECK(ep.product_instance_id == "serial-1234");
+  CHECK(ep.supported_protocols == midi_protocol::both);
+  CHECK(ep.active_protocol == midi_protocol::midi2);
+  CHECK(ep.jr_timestamps == jr_timestamp_caps{.can_receive = false, .can_transmit = true});
+  CHECK(ep.version == ump_version{1, 2});
+  CHECK_FALSE(ep.static_function_blocks);
+  CHECK(
+      ep.device_identity
+      == midi_device_identity{
+          .manufacturer_id = 0x123456,
+          .family_id = 0x0102,
+          .model_id = 0x0304,
+          .software_revision = {1, 2, 3, 4}});
+
+  function_block_info in, out;
+  in.block_id = 0;
+  in.direction = function_block_direction::input;
+  in.ui_hint = function_block_ui_hint::receiver;
+  in.groups = {0, 2};
+  in.midi_ci_version = 2;
+  in.max_sysex8_streams = 3;
+  in.name = "in";
+  out.block_id = 1;
+  out.is_midi1 = true;
+  out.is_low_speed = true;
+  out.direction = function_block_direction::output;
+  out.ui_hint = function_block_ui_hint::sender;
+  out.groups = {4, 1};
+  out.midi_ci_version = 1;
+  out.name = "out";
+  REQUIRE(ep.function_blocks.size() == 2);
+  CHECK(ep.function_blocks[0] == in);
+  CHECK(ep.function_blocks[1] == out);
+
+  // Rename the second block and turn it off
+  snd_ump_block_info_set_active(block.get(), 0);
+  snd_ump_block_info_set_name(block.get(), "off");
+  REQUIRE(snd_seq_set_ump_block_info(seq.get(), 1, block.get()) == 0);
+  out.active = false;
+  out.name = "off";
+  CHECK(seen.wait([&] {
+    return !seen.endpoints.empty() && seen.endpoints.back().second.function_blocks.back() == out;
+  }));
+  {
+    std::lock_guard _{seen.mtx};
+    REQUIRE_FALSE(seen.endpoints.empty());
+    for (const auto& [what, info] : seen.endpoints)
+      CHECK(what == "updated");
+    CHECK(seen.endpoints.back().second.function_blocks.front() == in);
+    CHECK(seen.endpoints.back().second.find_block_for_group(4) == nullptr);
+    seen.endpoints.clear();
+  }
+
+  seq.reset();
+  CHECK(seen.wait_for_last("removed"));
+  std::lock_guard _{seen.mtx};
+  CHECK(seen.endpoints.size() == 1);
+}
+    #endif
   #endif
 #endif
