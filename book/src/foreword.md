@@ -1,7 +1,7 @@
 # Funky MIDI with [libremidi](https://github.com/celtera/libremidi)
 
 libremidi is an all-in-one cross-platform C++20 MIDI library for both file and real-time output.
-Real-time I/O supports MIDI 2 on macOS (11+) and Linux (Kernel 6.5+), and on Windows (currently on Windows 11 Insiders builds or Windows 10 with an explicit install of the new [Windows MIDI Services](https://github.com/microsoft/MIDI/releases)).
+Real-time I/O supports MIDI 2 on macOS (11+) and Linux (Kernel 6.5+), and on Windows (Windows 11 25H2 and later, with the [Windows MIDI Services](backends.md#windows) runtime).
 
 It is a fork / rewrite originally based on two libraries, but has since then been almost entirely rewritten:
 - [RtMidi](https://github.com/theSTK/RtMidi)

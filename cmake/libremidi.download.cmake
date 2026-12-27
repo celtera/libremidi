@@ -1,8 +1,9 @@
 # file(DOWNLOAD) does not report failures by itself: it leaves an empty file, and
 # the build fails much later on a missing header.
+# Further arguments are added to the error message, to say what else can be done.
 function(libremidi_download url destination)
   foreach(attempt RANGE 1 4)
-    file(DOWNLOAD "${url}" "${destination}.part" STATUS status INACTIVITY_TIMEOUT 60)
+    file(DOWNLOAD "${url}" "${destination}.part" TLS_VERIFY ON STATUS status INACTIVITY_TIMEOUT 60)
     list(GET status 0 code)
     list(GET status 1 reason)
     if(code EQUAL 0)
@@ -16,5 +17,6 @@ function(libremidi_download url destination)
     endif()
   endforeach()
   file(REMOVE "${destination}.part")
-  message(FATAL_ERROR "libremidi: could not download ${url}: ${reason}")
+  string(CONCAT advice ${ARGN})
+  message(FATAL_ERROR "libremidi: could not download ${url}: ${reason}\n${advice}")
 endfunction()

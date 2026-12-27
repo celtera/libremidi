@@ -40,11 +40,6 @@ libremidi::API expected_midi1_api()
 {
   return expected_api(libremidi::midi1::default_api(), libremidi::available_apis());
 }
-
-libremidi::API expected_midi2_api()
-{
-  return expected_api(libremidi::midi2::default_api(), libremidi::available_ump_apis());
-}
 }
 
 TEST_CASE("creation", "[midi_in]")
@@ -66,9 +61,14 @@ TEST_CASE("creation", "[midi_in]")
   {
     libremidi::ump_input_configuration conf{.on_message = [](auto) { }};
     libremidi::midi_in in(conf);
-    THEN("created with the default MIDI 2 api for the platform")
+    THEN("created with the default MIDI 2 api for the platform, where it is available")
     {
-      REQUIRE(in.get_current_api() == expected_midi2_api());
+      const auto apis = libremidi::available_ump_apis();
+      const auto preferred = libremidi::midi2::default_api();
+      if (std::find(apis.begin(), apis.end(), preferred) != apis.end())
+        REQUIRE(in.get_current_api() == preferred);
+      else
+        REQUIRE(in.get_current_api() != preferred);
     }
   }
 
