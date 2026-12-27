@@ -6,7 +6,8 @@ libremidi::midi_out midi;
 
 // Open a given midi port. Same as for input:
 if(auto port = libremidi::midi1::out_default_port())
-  midi.open_port(*port);
+  if (auto err = midi.open_port(*port); err != stdx::error{})
+    err.throw_exception();
 
 // Option A: send fixed amount of bytes for most basic cases
 midi.send_message(144, 110, 40); // Overloads exist for 1, 2, 3 bytes

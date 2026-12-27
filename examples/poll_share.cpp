@@ -27,7 +27,8 @@ int main()
     midiin.emplace_back(
         libremidi::input_configuration{.on_message = callback},
         libremidi::alsa_raw_input_configuration{.manual_poll = register_fds});
-    midiin.back().open_port(port);
+    if (auto err = midiin.back().open_port(port); err != stdx::error{})
+      std::cerr << "Could not open " << port.port_name << std::endl;
   }
 
   for (;;)

@@ -24,8 +24,10 @@ int main()
             out_conf
         };
 
-        midi_in.open_virtual_port("my in");
-        midi_out.open_virtual_port("my out");
+        if (auto err = midi_in.open_virtual_port("my in"); err != stdx::error{})
+          err.throw_exception();
+        if (auto err = midi_out.open_virtual_port("my out"); err != stdx::error{})
+          err.throw_exception();
 
         std::cout << "MIDI virtual ports created:\n";
         std::cout << "Client name: my app\n";

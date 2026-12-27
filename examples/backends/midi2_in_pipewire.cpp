@@ -29,7 +29,8 @@ try
 
     if (!ports.empty())
     {
-      midiin.open_port(ports[0]);
+      if (auto err = midiin.open_port(ports[0]); err != stdx::error{})
+        err.throw_exception();
       std::this_thread::sleep_for(std::chrono::seconds(50));
     }
   }

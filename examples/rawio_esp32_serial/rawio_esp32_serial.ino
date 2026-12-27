@@ -129,8 +129,10 @@ void setup()
   }});
 
   // Open ports to activate the callbacks
-  g_midi_in->open_virtual_port("esp32_in");
-  g_midi_out->open_virtual_port("esp32_out");
+  if (auto err = g_midi_in->open_virtual_port("esp32_in"); err != stdx::error{})
+    Serial.println("Could not open the MIDI port");
+  if (auto err = g_midi_out->open_virtual_port("esp32_out"); err != stdx::error{})
+    Serial.println("Could not open the MIDI port");
 
   Serial.println("MIDI ready, broadcasting OSC to " + UDP_BROADCAST.toString() + ":" + UDP_PORT);
 }

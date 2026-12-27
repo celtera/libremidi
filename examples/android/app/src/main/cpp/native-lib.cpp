@@ -52,7 +52,8 @@ Java_com_libremidi_example_MainActivity_getMidiDevices(JNIEnv* env, jobject /* t
         __android_log_print(
             ANDROID_LOG_WARN, "libremidi", ">> ??! %s", libremidi::get_api_name(p).data());
         __android_log_print(ANDROID_LOG_WARN, "libremidi", ">> open port?!");
-        midi_in->open_port(port);
+        if (auto err = midi_in->open_port(port); err != stdx::error{})
+          __android_log_print(ANDROID_LOG_ERROR, "libremidi", "Could not open the port");
       }
     }
 

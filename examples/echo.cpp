@@ -55,8 +55,7 @@ int main()
     std::cerr << "Could not connect to midi out\n";
     return -1;
   }
-  midiin.open_port(inputs[0]);
-  if (!midiin.is_port_connected())
+  if (midiin.open_port(inputs[0]) != stdx::error{} || !midiin.is_port_connected())
   {
     std::cerr << "Could not connect to midi in\n";
     return -1;

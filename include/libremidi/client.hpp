@@ -4,6 +4,7 @@
 #include <libremidi/shared_context.hpp>
 
 #include <map>
+#include <tuple>
 #include <utility>
 
 NAMESPACE_LIBREMIDI::midi1
@@ -110,10 +111,11 @@ public:
     return m_observer.get_output_ports();
   }
 
-  void add_input(const input_port& port, std::string_view name)
+  //! A port that does not open is not kept: it can be tried again.
+  stdx::error add_input(const input_port& port, std::string_view name)
   {
     if (m_inputs.find(port) != m_inputs.end())
-      return;
+      return stdx::error{};
 
     auto res = m_inputs.try_emplace(
         port,
@@ -135,13 +137,17 @@ public:
             .sysex_max_size = m_configuration.sysex_max_size},
         m_context.in);
 
-    res.first->second.open_port(port, name);
+    auto err = res.first->second.open_port(port, name);
+    if (err != stdx::error{})
+      m_inputs.erase(res.first);
+    return err;
   }
 
-  void add_output(const output_port& port, std::string_view name)
+  //! A port that does not open is not kept: it can be tried again.
+  stdx::error add_output(const output_port& port, std::string_view name)
   {
     if (m_outputs.find(port) != m_outputs.end())
-      return;
+      return stdx::error{};
 
     auto res = m_outputs.try_emplace(
         port,
@@ -152,7 +158,10 @@ public:
             .timestamps = m_configuration.timestamps},
         m_context.out);
 
-    res.first->second.open_port(port, name);
+    auto err = res.first->second.open_port(port, name);
+    if (err != stdx::error{})
+      m_outputs.erase(res.first);
+    return err;
   }
 
   void remove_input(const input_port& port) { m_inputs.erase(port); }
@@ -198,8 +207,20 @@ private:
   client_configuration m_configuration;
   shared_configurations m_context;
 
-  std::map<input_port, midi_in> m_inputs;
-  std::map<output_port, midi_out> m_outputs;
+  // Ports have no operator<: here, two are the same when the observer gives them the
+  // same low-level identifiers. The names are for the back-ends that have none.
+  struct port_less
+  {
+    bool operator()(const port_information& lhs, const port_information& rhs) const
+    {
+      const auto id = [](const port_information& p) {
+        return std::tie(p.api, p.client, p.device, p.port, p.device_name, p.port_name);
+      };
+      return id(lhs) < id(rhs);
+    }
+  };
+  std::map<input_port, midi_in, port_less> m_inputs;
+  std::map<output_port, midi_out, port_less> m_outputs;
 
   observer m_observer;
 };

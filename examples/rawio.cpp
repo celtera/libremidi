@@ -43,8 +43,10 @@ int main()
       return {};
     }}};
 
-    midiin.open_virtual_port("rawio_in");
-    midiout.open_virtual_port("rawio_out");
+    if (auto err = midiin.open_virtual_port("rawio_in"); err != stdx::error{})
+      err.throw_exception();
+    if (auto err = midiout.open_virtual_port("rawio_out"); err != stdx::error{})
+      err.throw_exception();
 
     // Send some MIDI messages
     midiout.send_message(0x90, 60, 100); // Note On: C4, velocity 100
@@ -75,8 +77,10 @@ int main()
       return {};
     }}};
 
-    midiin.open_virtual_port("rawio_ump_in");
-    midiout.open_virtual_port("rawio_ump_out");
+    if (auto err = midiin.open_virtual_port("rawio_ump_in"); err != stdx::error{})
+      err.throw_exception();
+    if (auto err = midiout.open_virtual_port("rawio_ump_out"); err != stdx::error{})
+      err.throw_exception();
 
     // Send a MIDI 2.0 Note On UMP (type 4, group 0, channel 0, note 60)
     uint32_t ump[2] = {0x40900000 | 60, 0xC0000000};

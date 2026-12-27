@@ -25,7 +25,8 @@ try
   libremidi::midi_out midiout{out_config, out_api_config};
 
   if (!ports.empty())
-    midiout.open_port(ports[0]);
+    if (auto err = midiout.open_port(ports[0]); err != stdx::error{})
+      err.throw_exception();
 
   return 0;
 }

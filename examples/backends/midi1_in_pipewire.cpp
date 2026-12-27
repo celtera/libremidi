@@ -27,7 +27,11 @@ try
     api::midi_in_configuration in_api_config;
     libremidi::midi_in midiin{in_config, in_api_config};
 
-    midiin.open_port(ports[2]);
+    if (!ports.empty())
+    {
+      if (auto err = midiin.open_port(ports[0]); err != stdx::error{})
+        err.throw_exception();
+    }
 
     std::this_thread::sleep_for(std::chrono::seconds(5));
   }

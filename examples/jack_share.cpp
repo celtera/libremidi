@@ -72,10 +72,12 @@ struct my_app
           libremidi::input_configuration{
               .on_message = [=](const libremidi::message& msg) { callback(i, msg); }},
           api_input_config);
-      midiin[i].open_virtual_port("Input: " + std::to_string(i));
+      if (auto err = midiin[i].open_virtual_port("Input: " + std::to_string(i)); err != stdx::error{})
+        err.throw_exception();
 
       midiout.emplace_back(libremidi::output_configuration{}, api_output_config);
-      midiout[i].open_virtual_port("Output: " + std::to_string(i));
+      if (auto err = midiout[i].open_virtual_port("Output: " + std::to_string(i)); err != stdx::error{})
+        err.throw_exception();
     }
 
     // Start processing only now: jack_callback reads the lists filled above
@@ -101,6 +103,7 @@ struct my_app
 };
 
 int main()
+try
 {
 #if defined(_WIN32) && __has_include(<winrt/base.h>)
   // Necessary for using WinUWP and WinMIDI, must be done as early as possible in your main()
@@ -111,4 +114,9 @@ int main()
 
   for (;;)
     std::this_thread::sleep_for(std::chrono::seconds(1));
+}
+catch (const std::exception& error)
+{
+  std::cerr << error.what() << std::endl;
+  return EXIT_FAILURE;
 }

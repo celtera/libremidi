@@ -26,7 +26,8 @@ int main(int argc, char**)
     auto conf = libremidi::input_configuration{
         .on_message = [](const libremidi::message& msg) { std::cout << msg << std::endl; }};
     auto& input = inputs.emplace_back(conf, libremidi::emscripten_input_configuration{});
-    input.open_port(id);
+    if (auto err = input.open_port(id); err != stdx::error{})
+      std::cerr << "Could not open " << id.port_name << std::endl;
   },
 
       .input_removed =
@@ -39,7 +40,8 @@ int main(int argc, char**)
     std::cout << "MIDI Output connected: " << id.port_name << std::endl;
 
     libremidi::midi_out output{};
-    output.open_port(id);
+    if (auto err = output.open_port(id); err != stdx::error{})
+      std::cerr << "Could not open " << id.port_name << std::endl;
     output.send_message(0x90, 64, 100);
     output.send_message(0x80, 64, 100);
   },

@@ -131,6 +131,7 @@ public:
   [[nodiscard]] libremidi::API get_current_api() const noexcept;
 
   //! Open a MIDI input connection
+  [[nodiscard]]
   stdx::error
   open_port(const input_port& pt, std::string_view local_port_name = "libremidi input");
 
@@ -139,8 +140,10 @@ public:
   //!
   //! \param portName An optional name for the application port that is
   //!                 used to connect to portId can be specified.
+  [[nodiscard]]
   stdx::error open_virtual_port(std::string_view portName = "libremidi virtual port");
 
+  [[nodiscard]]
   stdx::error set_port_name(std::string_view portName);
 
   //! Close an open MIDI connection (if one exists).
@@ -154,7 +157,7 @@ public:
   [[nodiscard]] bool is_port_connected() const noexcept;
 
   //! Returns the current timestamp for absolute ticks.
-  timestamp absolute_timestamp() const noexcept;
+  [[nodiscard]] timestamp absolute_timestamp() const noexcept;
 
 private:
   std::unique_ptr<class midi_in_api> m_impl;
@@ -182,7 +185,7 @@ public:
   [[nodiscard]] libremidi::API get_current_api() const noexcept;
 
   //! Open a MIDI output connection.
-  stdx::error
+  [[nodiscard]] stdx::error
   open_port(const output_port& pt, std::string_view local_port_name = "libremidi output") const;
 
   //! Close an open MIDI connection (if one exists).
@@ -200,9 +203,10 @@ public:
   //!
   //! \param portName An optional name for the application port that is
   //!                 used to connect to portId can be specified.
-  stdx::error open_virtual_port(std::string_view portName = "libremidi virtual port") const;
+  [[nodiscard]] stdx::error
+  open_virtual_port(std::string_view portName = "libremidi virtual port") const;
 
-  stdx::error set_port_name(std::string_view portName) const;
+  [[nodiscard]] stdx::error set_port_name(std::string_view portName) const;
 
   //! Immediately send a single message out an open MIDI output port.
   /*!
