@@ -19,11 +19,16 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
-#include <optional>
+#include <memory>
+#include <mutex>
 #include <string>
 #include <thread>
+#include <vector>
 
 #include <fcntl.h>
+#if defined(__linux__)
+  #include <sys/prctl.h>
+#endif
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -44,10 +49,20 @@ context.modules = [
   { name = libpipewire-module-metadata }
 ]
 context.objects = [
+  DEFAULTS
   { factory = spa-node-factory
     args = { factory.name = support.node.driver node.name = Dummy-Driver
              node.group = pipewire.dummy priority.driver = 20000 } }
 ]
+)_";
+
+// The metadata that a session manager publishes
+static constexpr const char* default_devices = R"_(
+  { factory = metadata
+    args = { metadata.name = default
+             metadata.values = [
+               { key = default.audio.sink value = "{ \"name\": \"old-sink\" }" }
+               { key = default.audio.source value = "{ \"name\": \"old-source\" }" } ] } }
 )_";
 
 static bool eventually(const std::function<bool()>& f, std::chrono::milliseconds limit = 5s)
@@ -73,7 +88,6 @@ struct private_daemon
     if (!mkdtemp(name.data()))
       return;
     dir = name;
-    std::ofstream{dir / "daemon.conf"} << daemon_config;
     setenv("PIPEWIRE_RUNTIME_DIR", dir.c_str(), 1);
     setenv("XDG_RUNTIME_DIR", dir.c_str(), 1);
     unsetenv("PIPEWIRE_REMOTE");
@@ -87,18 +101,31 @@ struct private_daemon
       fs::remove_all(dir, ec);
   }
 
-  bool start()
+  bool start(bool with_defaults = false)
   {
     if (dir.empty())
       return false;
+
+    std::string text = daemon_config;
+    const std::string placeholder = "DEFAULTS";
+    text.replace(text.find(placeholder), placeholder.size(), with_defaults ? default_devices : "");
+    std::ofstream{dir / "daemon.conf"} << text;
+
     const auto socket = dir / "pipewire-0";
     std::error_code ec;
     fs::remove(socket, ec);
 
     const std::string conf = (dir / "daemon.conf").string();
+    [[maybe_unused]] const pid_t parent = getpid();
     pid = fork();
     if (pid == 0)
     {
+      // No daemon is left behind, however the test ends
+#if defined(__linux__)
+      prctl(PR_SET_PDEATHSIG, SIGKILL);
+      if (getppid() != parent)
+        _exit(127);
+#endif
       if (int null = open("/dev/null", O_RDWR); null >= 0)
       {
         dup2(null, 1);
@@ -173,10 +200,9 @@ int main()
     return 0;
   }
 
-  std::thread([dir = daemon.dir, pid = daemon.pid] {
+  std::thread([] {
     std::this_thread::sleep_for(60s);
     std::fprintf(stderr, "FAIL: watchdog timeout - likely deadlock\n");
-    ::kill(pid, SIGKILL);
     std::_Exit(EXIT_FAILURE);
   }).detach();
 
@@ -281,6 +307,156 @@ int main()
     daemon.kill();
     check(eventually([&] { return broken2 == 1; }, 2s), "a loss after a timeout is reported");
     check(ctx2->snapshot().nodes.empty(), "its graph is empty");
+  }
+
+  using states = std::vector<lpw::connection_state>;
+  const auto restart = [&](bool with_defaults = false) {
+    daemon.kill();
+    if (daemon.start(with_defaults))
+      return;
+    std::fprintf(stderr, "FAIL: the daemon did not start again\n");
+    std::_Exit(EXIT_FAILURE);
+  };
+
+  // 5. A subscription which ends while another callback keeps the loop busy, for
+  //    longer than the deadline of the synchronisations
+  {
+    restart();
+    auto ctx3 = lpw::context::make(lpw::shared_instance(), {.sync_deadline = 200ms});
+    std::atomic_bool busy{}, release{}, finished{};
+    std::atomic_int calls{};
+    auto blocker = ctx3->on_node_removed([&](std::uint32_t) {
+      busy = true;
+      while (!release)
+        std::this_thread::sleep_for(1ms);
+      std::this_thread::sleep_for(300ms);
+      finished = true;
+    });
+    auto state = ctx3->on_state_changed([&](lpw::connection_state) { ++calls; });
+    std::atomic_int still_there{};
+    auto other = ctx3->on_state_changed([&](lpw::connection_state) { ++still_there; });
+
+    daemon.kill();
+    check(eventually([&] { return busy.load(); }), "a node is reported as removed");
+    state.reset(); // does not have to wait for the other callback
+    check(!finished, "a subscription ends while another callback runs");
+    release = true;
+    blocker.reset(); // has to wait for its own
+    check(finished, "a subscription which ends waits for its callback");
+    check(eventually([&] { return still_there == 1; }), "the loss is reported afterwards");
+    check(calls == 0, "a callback is not called after its subscription ended");
+  }
+
+  // 6. Subscriptions which end from a callback
+  {
+    restart();
+    auto ctx3 = lpw::context::make(lpw::shared_instance());
+    std::atomic_int first{}, second{}, third{}, last{};
+    lpw::subscription state1, state2, state3, state4, node1, node2;
+    state1 = ctx3->on_state_changed([&](lpw::connection_state) {
+      state1.reset();
+      state3.reset();
+      ++first;
+    });
+    state2 = ctx3->on_state_changed([&](lpw::connection_state) { ++second; });
+    state3 = ctx3->on_state_changed([&](lpw::connection_state) { ++third; });
+    state4 = ctx3->on_state_changed([&](lpw::connection_state) { ++last; });
+    std::atomic_int node1_calls{}, node2_calls{};
+    node1 = ctx3->on_node_removed([&](std::uint32_t) {
+      node1.reset();
+      ++node1_calls;
+    });
+    node2 = ctx3->on_node_removed([&](std::uint32_t) { ++node2_calls; });
+    const int nodes = static_cast<int>(ctx3->snapshot().nodes.size());
+
+    daemon.kill();
+    check(eventually([&] { return last == 1; }, 2s), "the last subscriber is told of the loss");
+    check(first == 1 && second == 1, "so are the ones around a subscription which ended");
+    check(third == 0, "a subscription ended by another callback is not called");
+    check(nodes > 0 && node1_calls == 1 && node2_calls == nodes, "the same for the nodes");
+  }
+
+  // 7. A reconnection is reported once, and a loss during the report is not hidden
+  {
+    restart();
+    auto ctx3 = lpw::context::make(lpw::shared_instance());
+    std::mutex mtx;
+    states seen, seen_after;
+    std::uint32_t generation{};
+    bool lose = false;
+    auto sub1 = ctx3->on_state_changed([&](lpw::connection_state s) {
+      {
+        std::lock_guard _{mtx};
+        seen.push_back(s);
+        generation = ctx3->generation();
+      }
+      if (lose && s == lpw::connection_state::connected)
+      {
+        daemon.kill();
+        while (ctx3->synchronize(200ms))
+          std::this_thread::sleep_for(1ms);
+      }
+    });
+    auto sub2 = ctx3->on_state_changed([&](lpw::connection_state s) {
+      std::lock_guard _{mtx};
+      seen_after.push_back(s);
+    });
+
+    const auto before_reconnect = ctx3->generation();
+    check(ctx3->reconnect() && ctx3->ok(), "reconnection");
+    {
+      std::lock_guard _{mtx};
+      check(seen == states{lpw::connection_state::connected}, "a reconnection is reported once");
+      check(generation == before_reconnect + 1, "with its generation");
+      seen.clear();
+      seen_after.clear();
+    }
+
+    lose = true;
+    check(!ctx3->reconnect(), "a reconnection which is lost at once fails");
+    check(!ctx3->ok(), "and does not look connected");
+    const auto reported = [&](const states& got, const states& expected) {
+      return eventually([&] {
+        std::lock_guard _{mtx};
+        return got == expected;
+      }, 2s);
+    };
+    check(
+        reported(seen, {lpw::connection_state::connected, lpw::connection_state::broken}),
+        "the loss is the last state");
+    check(
+        reported(seen_after, {lpw::connection_state::broken}), "also for the next subscriber");
+  }
+
+  // 8. The default devices of a daemon are forgotten with it
+  {
+    restart(true);
+    auto ctx3 = lpw::context::make(lpw::shared_instance());
+    if (eventually([&] {
+          return ctx3->default_audio_sink_name() == "old-sink"
+                 && ctx3->default_audio_source_name() == "old-source";
+        }, 2s))
+    {
+      daemon.kill();
+      check(
+          eventually([&] {
+            return ctx3->default_audio_sink_name().empty()
+                   && ctx3->default_audio_source_name().empty();
+          }, 2s),
+          "the default devices are forgotten after a loss");
+      restart(true);
+      check(ctx3->reconnect(), "reconnection to a daemon with default devices");
+      check(
+          eventually([&] { return ctx3->default_audio_sink_name() == "old-sink"; }, 2s),
+          "the default devices are read again");
+      restart();
+      check(ctx3->reconnect() && ctx3->synchronize(), "reconnection to one without");
+      check(ctx3->default_audio_sink_name().empty(), "which does not have default devices");
+    }
+    else
+    {
+      std::printf("this pipewire cannot publish default devices; skipping\n");
+    }
   }
 
   std::printf("%s: pipewire_lost_connection\n", failures ? "FAIL" : "PASS");
