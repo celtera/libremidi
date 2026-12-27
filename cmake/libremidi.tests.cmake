@@ -86,6 +86,9 @@ target_link_libraries(rawio_test PRIVATE libremidi Catch2::Catch2WithMain)
 add_executable(observer_filters_test tests/unit/observer_filters.cpp)
 target_link_libraries(observer_filters_test PRIVATE libremidi Catch2::Catch2WithMain)
 
+add_executable(backend_fallback_test tests/unit/backend_fallback.cpp)
+target_link_libraries(backend_fallback_test PRIVATE libremidi Catch2::Catch2WithMain)
+
 include(CTest)
 add_test(NAME conversion_test COMMAND conversion_test)
 add_test(NAME controller_translation_test COMMAND controller_translation_test)
@@ -93,6 +96,7 @@ if(TARGET c_api_test)
   add_test(NAME c_api_test COMMAND c_api_test)
 endif()
 add_test(NAME error_test COMMAND error_test)
+add_test(NAME backend_fallback_test COMMAND backend_fallback_test)
 add_test(NAME midiin_test COMMAND midiin_test --allow-running-no-tests)
 add_test(NAME midiout_test COMMAND midiout_test --allow-running-no-tests)
 if(TARGET semaphore_test)
@@ -107,6 +111,14 @@ add_test(NAME midi_stream_decoder_stream_test COMMAND midi_stream_decoder_stream
 add_test(NAME midi_timing_test COMMAND midi_timing_test)
 add_test(NAME rawio_test COMMAND rawio_test)
 add_test(NAME observer_filters_test COMMAND observer_filters_test)
+
+# Skips when no JACK server is reachable.
+if(LIBREMIDI_HAS_JACK)
+  add_executable(jack_observer_ump_test tests/integration/jack_observer_ump.cpp)
+  target_link_libraries(jack_observer_ump_test PRIVATE libremidi Catch2::Catch2WithMain)
+  add_test(NAME jack_observer_ump_test COMMAND jack_observer_ump_test)
+  set_tests_properties(jack_observer_ump_test PROPERTIES SKIP_RETURN_CODE 4)
+endif()
 
 if(LIBREMIDI_HAS_COREMIDI)
   add_executable(coremidi_observer_test tests/integration/coremidi_observer.cpp)

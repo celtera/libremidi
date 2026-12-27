@@ -48,6 +48,11 @@ public:
     return libremidi::API::PIPEWIRE_UMP;
   }
 
+  stdx::error is_client_open() const noexcept override
+  {
+    return this->ctx && this->ctx->ok() ? stdx::error{} : stdx::error{std::errc::not_connected};
+  }
+
   std::vector<libremidi::input_port> get_input_ports() const noexcept override
   {
     if (!this->ctx)

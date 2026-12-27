@@ -221,6 +221,11 @@ public:
     });
   }
 
+  stdx::error is_client_open() const noexcept override
+  {
+    return this->seq ? stdx::error{} : stdx::error{std::errc::not_connected};
+  }
+
   libremidi::API get_current_api() const noexcept override
   {
     if constexpr (ConfigurationImpl::midi_version == 1)

@@ -66,6 +66,12 @@ public:
           auto port = jack.port.by_name(client, ports[i]);
           auto flags = jack.port.flags(port);
 
+          if (flags & 0x20) // midi 2 check
+          {
+            i++;
+            continue;
+          }
+
           const bool ok = configuration.accepts(jack_transport(flags));
 
           if (ok)
@@ -93,6 +99,12 @@ public:
           auto port = jack.port.by_name(client, ports[i]);
           auto flags = jack.port.flags(port);
 
+          if (flags & 0x20) // midi 2 check
+          {
+            i++;
+            continue;
+          }
+
           const bool ok = configuration.accepts(jack_transport(flags));
 
           if (ok)
@@ -118,6 +130,9 @@ public:
     {
       std::string_view type = jack.port.type(port);
       if (type != port_type)
+        return;
+
+      if (flags & 0x20) // midi 2 check
         return;
 
       const bool ok = configuration.accepts(jack_transport(flags));
@@ -189,6 +204,11 @@ public:
   }
 
   libremidi::API get_current_api() const noexcept override { return libremidi::API::JACK_MIDI; }
+
+  stdx::error is_client_open() const noexcept override
+  {
+    return this->client ? stdx::error{} : stdx::error{std::errc::not_connected};
+  }
 
   std::vector<libremidi::input_port> get_input_ports() const noexcept override
   {

@@ -142,3 +142,83 @@ TEST_CASE("rawio midi2 ump roundtrip", "[rawio]")
     REQUIRE(received[0].data[1] == ump[1]);
   }
 }
+
+TEST_CASE("the raw callback of the other protocol gets the converted data", "[rawio]")
+{
+  const std::vector<unsigned char> note{0x90, 60, 100};
+  const std::vector<unsigned char> sysex{0xF0, 1, 2, 3, 4, 5, 6, 7, 8, 0xF7};
+
+  // The callbacks keep a count in themselves: they must not be copied for each message
+  std::vector<int> counts;
+
+  SECTION("MIDI 2 input, MIDI 1 back-end")
+  {
+    libremidi::rawio_input_configuration::receive_callback receive;
+    std::vector<uint32_t> words;
+    libremidi::midi_in in{
+        libremidi::ump_input_configuration{
+            .on_raw_data =
+                [&, n = 0](std::span<const uint32_t> w, int64_t) mutable {
+      counts.push_back(++n);
+      words.insert(words.end(), w.begin(), w.end());
+    },
+            .ignore_sysex = false},
+        libremidi::rawio_input_configuration{
+            .set_receive_callback = [&](auto cb) { receive = std::move(cb); },
+            .stop_receive = [] {}}};
+    REQUIRE(in.open_virtual_port("in") == stdx::error{});
+    receive(note, 0);
+    receive(note, 0);
+    REQUIRE(words.size() == 4);
+    CHECK(words[0] == 0x40903C00);
+    CHECK(words[2] == 0x40903C00);
+    CHECK(counts == std::vector<int>{1, 2});
+
+    words.clear();
+    receive(sysex, 0);
+    CHECK(words == std::vector<uint32_t>{0x30160102, 0x03040506, 0x30320708, 0});
+  }
+
+  SECTION("MIDI 1 input, MIDI 2 back-end")
+  {
+    libremidi::rawio_ump_input_configuration::receive_callback receive;
+    std::vector<std::vector<unsigned char>> received;
+    libremidi::midi_in in{
+        libremidi::input_configuration{
+            .on_raw_data =
+                [&, n = 0](std::span<const uint8_t> b, int64_t) mutable {
+      counts.push_back(++n);
+      received.emplace_back(b.begin(), b.end());
+    },
+            .ignore_sysex = false},
+        libremidi::rawio_ump_input_configuration{
+            .set_receive_callback = [&](auto cb) { receive = std::move(cb); },
+            .stop_receive = [] {}}};
+    REQUIRE(in.open_virtual_port("in") == stdx::error{});
+    const std::vector<uint32_t> ump_note{0x40903C00, 0xC9240000};
+    receive(ump_note, 0);
+    receive(ump_note, 0);
+    CHECK(received == std::vector<std::vector<unsigned char>>{note, note});
+    CHECK(counts == std::vector<int>{1, 2});
+
+    received.clear();
+    const std::vector<uint32_t> ump_sysex{0x30160102, 0x03040506, 0x30320708, 0};
+    receive(ump_sysex, 0);
+    CHECK(received == std::vector<std::vector<unsigned char>>{sysex});
+  }
+
+  SECTION("a message callback with a state")
+  {
+    libremidi::rawio_input_configuration::receive_callback receive;
+    libremidi::midi_in in{
+        libremidi::ump_input_configuration{
+            .on_message = [&, n = 0](const libremidi::ump&) mutable { counts.push_back(++n); }},
+        libremidi::rawio_input_configuration{
+            .set_receive_callback = [&](auto cb) { receive = std::move(cb); },
+            .stop_receive = [] {}}};
+    REQUIRE(in.open_virtual_port("in") == stdx::error{});
+    receive(note, 0);
+    receive(note, 0);
+    CHECK(counts == std::vector<int>{1, 2});
+  }
+}

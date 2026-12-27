@@ -3,6 +3,7 @@
 #endif
 
 #include <libremidi/backends.hpp>
+#include <libremidi/detail/backend_selection.hpp>
 #include <libremidi/detail/midi_api.hpp>
 
 #include <cassert>
@@ -20,13 +21,19 @@ convert_midi1_to_midi2_input_configuration(const input_configuration& base_conf)
   std::size_t sysex_limit = libremidi::message{}.bytes.max_size();
   if (base_conf.sysex_max_size > 0)
     sysex_limit = std::min<std::size_t>(sysex_limit, base_conf.sysex_max_size);
-  c2.on_message = [cb = base_conf.on_message, on_warning = base_conf.on_warning, sysex_limit,
+  // The callbacks are called by reference: they can have a state, and copying can allocate.
+  c2.on_message = [cb = base_conf.on_message, raw = base_conf.on_raw_data,
+                   on_warning = base_conf.on_warning, sysex_limit,
                    converter = midi2_to_midi1{},
                    sysex = ump_to_midi1_stream<>{}](libremidi::ump&& msg) mutable -> void {
     if (msg.get_type() == midi2::message_type::SYSEX7)
     {
       if (auto midi = sysex.feed(msg); !midi.empty())
       {
+        if (raw)
+          raw({midi.data(), midi.size()}, msg.timestamp);
+        if (!cb)
+          return;
         if (midi.size() <= sysex_limit)
           cb(libremidi::message{{midi.begin(), midi.end()}, msg.timestamp});
         else if (on_warning)
@@ -39,8 +46,11 @@ convert_midi1_to_midi2_input_configuration(const input_configuration& base_conf)
     }
     converter.convert(
         msg.data, msg.size(), msg.timestamp,
-        [cb](const unsigned char* midi, std::size_t n, int64_t ts) {
-      cb(libremidi::message{{midi, midi + n}, ts});
+        [&cb, &raw](const unsigned char* midi, std::size_t n, int64_t ts) {
+      if (raw)
+        raw({midi, n}, ts);
+      if (cb)
+        cb(libremidi::message{{midi, midi + n}, ts});
       return stdx::error{};
     });
   };
@@ -58,13 +68,18 @@ LIBREMIDI_STATIC_IMPLEMENTATION libremidi::input_configuration
 convert_midi2_to_midi1_input_configuration(const ump_input_configuration& base_conf) noexcept
 {
   libremidi::input_configuration c2;
-  c2.on_message = [cb = base_conf.on_message,
+  c2.on_message = [cb = base_conf.on_message, raw = base_conf.on_raw_data,
                    converter = midi1_to_midi2{base_conf.midi1_controllers}](
                       libremidi::message&& msg) mutable -> void {
     // System-exclusive gives every SysEx7 packet it is made of.
     converter.convert_packets(
         msg.bytes.data(), msg.bytes.size(), msg.timestamp,
-        [cb](const libremidi::ump& u) { cb(libremidi::ump{u}); });
+        [&cb, &raw](const libremidi::ump& u) {
+      if (raw)
+        raw({u.data, u.size()}, u.timestamp);
+      if (cb)
+        cb(libremidi::ump{u});
+    });
   };
   c2.get_timestamp = base_conf.get_timestamp;
   c2.on_error = base_conf.on_error;
@@ -84,7 +99,7 @@ make_midi_in(auto base_conf, input_api_configuration api_conf, auto backends)
   assert(base_conf.on_message || base_conf.on_raw_data);
 
   auto from_api = [&]<typename T>(T& /*backend*/) mutable {
-    if (auto conf = get_if<typename T::midi_in_configuration>(&api_conf))
+    if (auto conf = get_if<typename T::midi_in_configuration>(&api_conf); conf && T::available())
     {
       ptr = libremidi::make<typename T::midi_in>(std::move(base_conf), std::move(*conf));
       return true;
@@ -99,36 +114,23 @@ make_midi_in(auto base_conf, input_api_configuration api_conf, auto backends)
 LIBREMIDI_STATIC_INLINE_IMPLEMENTATION std::unique_ptr<midi_in_api>
 make_midi1_in(const input_configuration& base_conf)
 {
-  for (const auto& api : available_apis())
-  {
-    try
-    {
-      auto impl
-          = make_midi_in(base_conf, midi_in_configuration_for(api), midi1::available_backends);
-      if (impl)
-        return impl;
-    }
-    catch (const std::exception& e)
-    {
-    }
-  }
+  std::unique_ptr<midi_in_api> failed;
+  if (auto impl = select_backend(available_apis(), failed, [&](libremidi::API api) {
+    return make_midi_in(base_conf, midi_in_configuration_for(api), midi1::available_backends);
+  }))
+    return impl;
 
   // No MIDI 1 backend, try the MIDI 2 ones with a wrap:
   {
     auto c2 = convert_midi1_to_midi2_input_configuration(base_conf);
-    for (const auto& api : available_ump_apis())
-    {
-      try
-      {
-        auto impl = make_midi_in(c2, midi_in_configuration_for(api), midi2::available_backends);
-        if (impl)
-          return impl;
-      }
-      catch (const std::exception& e)
-      {
-      }
-    }
+    if (auto impl = select_backend(automatic_ump_apis(), failed, [&](libremidi::API api) {
+      return make_midi_in(c2, midi_in_configuration_for(api), midi2::available_backends);
+    }))
+      return impl;
   }
+
+  if (failed)
+    return failed;
 
   return std::make_unique<midi_in_dummy>(input_configuration{}, dummy_configuration{});
 }
@@ -198,36 +200,22 @@ midi_in::midi_in(const input_configuration& base_conf, const input_api_configura
 LIBREMIDI_STATIC_INLINE_IMPLEMENTATION std::unique_ptr<midi_in_api>
 make_midi2_in(const ump_input_configuration& base_conf)
 {
-  for (const auto& api : available_ump_apis())
-  {
-    try
-    {
-      if (auto ret
-          = make_midi_in(base_conf, midi_in_configuration_for(api), midi2::available_backends))
-        return ret;
-    }
-    catch (const std::exception& e)
-    {
-    }
-  }
+  std::unique_ptr<midi_in_api> failed;
+  if (auto impl = select_backend(automatic_ump_apis(), failed, [&](libremidi::API api) {
+    return make_midi_in(base_conf, midi_in_configuration_for(api), midi2::available_backends);
+  }))
+    return impl;
 
   // No MIDI 2 backend, try the MIDI 1 ones with a wrap:
   {
     auto c2 = convert_midi2_to_midi1_input_configuration(base_conf);
-    for (const auto& api : available_apis())
-    {
-      try
-      {
-        if (auto ret = make_midi_in(c2, midi_in_configuration_for(api), midi1::available_backends))
-          return ret;
-      }
-      catch (const std::exception& e)
-      {
-      }
-    }
+    if (auto impl = select_backend(available_apis(), failed, [&](libremidi::API api) {
+      return make_midi_in(c2, midi_in_configuration_for(api), midi1::available_backends);
+    }))
+      return impl;
   }
 
-  return {};
+  return failed;
 }
 
 LIBREMIDI_STATIC_INLINE_IMPLEMENTATION std::unique_ptr<midi_in_api> make_midi2_in(
