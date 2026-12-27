@@ -168,6 +168,20 @@ public:
   }
 };
 
+// The service only removes a virtual device after something connected to it: create
+// it once, and keep it when use() tries to connect again on another session.
+// use(attempt) is session_handle::use; create(session) may return a null device,
+// which connect(session, device) then gets.
+template <typename Device>
+auto use_with_device(auto&& use, auto&& create, auto&& connect)
+{
+  Device device{nullptr};
+  return use([&](const auto& session) {
+    if (!device) device = create(session);
+    return connect(session, device);
+  });
+}
+
 struct port_receiver
 {
   receive_gate gate;
