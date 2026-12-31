@@ -109,6 +109,10 @@ add_test(NAME rawio_test COMMAND rawio_test)
 add_test(NAME observer_filters_test COMMAND observer_filters_test)
 
 if(LIBREMIDI_HAS_COREMIDI)
+  add_executable(coremidi_strings_test tests/unit/coremidi_strings.cpp)
+  target_link_libraries(coremidi_strings_test PRIVATE libremidi Catch2::Catch2WithMain)
+  add_test(NAME coremidi_strings_test COMMAND coremidi_strings_test)
+
   add_executable(coremidi_observer_test tests/integration/coremidi_observer.cpp)
   target_link_libraries(coremidi_observer_test PRIVATE libremidi Catch2::Catch2WithMain)
   add_test(NAME coremidi_observer_test COMMAND coremidi_observer_test)
