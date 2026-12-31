@@ -23,8 +23,23 @@
 
 NAMESPACE_LIBREMIDI
 {
+using CFData_handle = unique_handle<const __CFData, CFRelease>;
 using CFString_handle = unique_handle<const __CFString, CFRelease>;
 using CFStringMutable_handle = unique_handle<__CFString, CFRelease>;
+
+LIBREMIDI_STATIC std::string fromCFString(CFStringRef str) noexcept
+{
+  if (const CFData_handle utf8{
+          CFStringCreateExternalRepresentation(nullptr, str, kCFStringEncodingUTF8, 0)})
+  {
+    if (const auto size = CFDataGetLength(utf8.get()))
+    {
+      const auto begin = CFDataGetBytePtr(utf8.get());
+      return std::string(begin, begin + size);
+    }
+  }
+  return {};
+}
 
 LIBREMIDI_STATIC std::string get_string_property(MIDIObjectRef object, CFStringRef property) noexcept
 {
@@ -32,15 +47,15 @@ LIBREMIDI_STATIC std::string get_string_property(MIDIObjectRef object, CFStringR
   if (MIDIObjectGetStringProperty(object, property, &res) || !res)
     return {};
 
-  char name[256];
-  CFStringGetCString(res, name, sizeof(name), kCFStringEncodingUTF8);
-  CFRelease(res);
-  return name;
+  const CFString_handle name{res};
+  return fromCFString(name.get());
 }
 
 LIBREMIDI_STATIC CFString_handle toCFString(std::string_view str) noexcept
 {
-  return CFString_handle{CFStringCreateWithCString(nullptr, str.data(), kCFStringEncodingASCII)};
+  return CFString_handle{CFStringCreateWithBytes(
+      nullptr, reinterpret_cast<const UInt8*>(str.data()), static_cast<CFIndex>(str.size()),
+      kCFStringEncodingUTF8, false)};
 }
 
 #if TARGET_OS_IPHONE
